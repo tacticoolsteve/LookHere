@@ -1,0 +1,628 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { connect } from "node:net";
+import test, { type TestContext } from "node:test";
+import { WebSocket } from "ws";
+
+import { LIMITS, PALETTE } from "../src/protocol.js";
+import { createLookHereServer, type LookHereServer, type LookHereServerOptions } from "../src/server.js";
+
+interface Started {
+    relay: LookHereServer;
+    base: string;
+    wsUrl: string;
+    port: number;
+}
+
+async function startRelay(t: TestContext, options: LookHereServerOptions = {}): Promise<Started> {
+    const relay = createLookHereServer({ heartbeatMs: 10000, ...options });
+    const port = await relay.listen(0, "127.0.0.1");
+    t.after(async () => { await relay.close(); });
+    return { relay, base: `http://127.0.0.1:${port}`, wsUrl: `ws://127.0.0.1:${port}/ws`, port };
+}
+
+async function post(base: string, path: string, body: unknown, headers: Record<string, string> = {}): Promise<{ status: number; json: any; }> {
+    const res = await fetch(base + path, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...headers },
+        body: typeof body === "string" ? body : JSON.stringify(body)
+    });
+    const text = await res.text();
+    let json: any = null;
+    try { json = text ? JSON.parse(text) : null; } catch { json = text; }
+    return { status: res.status, json };
+}
+
+function discoveryKey(): string {
+    return randomBytes(18).toString("base64url");
+}
+
+interface Waiter {
+    predicate: (msg: any) => boolean;
+    resolve: (msg: any) => void;
+    reject: (err: Error) => void;
+    timer: NodeJS.Timeout;
+    where: string;
+}
+
+class Client {
+    readonly ws: WebSocket;
+    ready: any = null;
+    closeInfo: { code: number; reason: string; } | null = null;
+    private readonly queue: any[] = [];
+    private readonly waiters: Waiter[] = [];
+    private readonly all: any[] = [];
+
+    private constructor(ws: WebSocket) {
+        this.ws = ws;
+        ws.on("message", raw => {
+            const msg = JSON.parse(raw.toString());
+            this.all.push(msg);
+            const index = this.waiters.findIndex(w => w.predicate(msg));
+            if (index >= 0) {
+                const [waiter] = this.waiters.splice(index, 1);
+                if (waiter) {
+                    clearTimeout(waiter.timer);
+                    waiter.resolve(msg);
+                }
+            } else {
+                this.queue.push(msg);
+            }
+        });
+        ws.on("close", (code, reason) => {
+            this.closeInfo = { code, reason: reason.toString() };
+            for (const waiter of this.waiters.splice(0)) {
+                clearTimeout(waiter.timer);
+                waiter.reject(new Error(`socket closed before matching message: ${code} ${reason.toString()}`));
+            }
+        });
+    }
+
+    static async open(url: string): Promise<Client> {
+        const ws = new WebSocket(url);
+        const client = new Client(ws);
+        await new Promise<void>((resolve, reject) => {
+            ws.once("open", () => resolve());
+            ws.once("error", reject);
+        });
+        return client;
+    }
+
+    static async authed(url: string, auth: Record<string, unknown>): Promise<Client> {
+        const client = await Client.open(url);
+        client.send({ t: "auth", ...auth });
+        client.ready = await client.waitFor("ready");
+        return client;
+    }
+
+    send(message: Record<string, unknown>): void {
+        this.ws.send(JSON.stringify(message));
+    }
+
+    waitFor<T = any>(predicate: string | ((msg: any) => boolean), timeoutMs = 1500): Promise<T> {
+        const fn = typeof predicate === "string" ? (m: any) => m.t === predicate : predicate;
+        const index = this.queue.findIndex(fn);
+        if (index >= 0) {
+            const [msg] = this.queue.splice(index, 1);
+            return Promise.resolve(msg);
+        }
+        if (this.closeInfo) return Promise.reject(new Error(`socket already closed: ${this.closeInfo.code}`));
+        const where = new Error().stack ?? "";
+        return new Promise<T>((resolve, reject) => {
+            const timer = setTimeout(() => {
+                const i = this.waiters.findIndex(w => w.timer === timer);
+                if (i >= 0) this.waiters.splice(i, 1);
+                reject(new Error(`timed out waiting for websocket message; queued=${JSON.stringify(this.queue)}\n${where}`));
+            }, timeoutMs);
+            this.waiters.push({ predicate: fn, resolve, reject, timer, where });
+        });
+    }
+
+    async expectNo(predicate: string | ((msg: any) => boolean), waitMs = 120): Promise<void> {
+        const fn = typeof predicate === "string" ? (m: any) => m.t === predicate : predicate;
+        await new Promise(resolve => setTimeout(resolve, waitMs));
+        assert.equal(this.queue.some(fn), false, `unexpected message in queue: ${JSON.stringify(this.queue)}`);
+    }
+
+    received(predicate: string | ((msg: any) => boolean)): boolean {
+        const fn = typeof predicate === "string" ? (m: any) => m.t === predicate : predicate;
+        return this.all.some(fn);
+    }
+
+    async waitClosed(timeoutMs = 1500): Promise<{ code: number; reason: string; }> {
+        if (this.closeInfo) return this.closeInfo;
+        return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error("timed out waiting for close")), timeoutMs);
+            this.ws.once("close", (code, reason) => {
+                clearTimeout(timer);
+                resolve({ code, reason: reason.toString() });
+            });
+        });
+    }
+
+    close(): void {
+        if (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING) this.ws.close();
+    }
+
+    terminate(): void {
+        this.ws.terminate();
+    }
+}
+
+test("health and service endpoints are UptimeRobot compatible", async t => {
+    const { relay, base } = await startRelay(t);
+    const health = await fetch(`${base}/health`);
+    assert.equal(health.status, 200);
+    assert.match(health.headers.get("content-type") ?? "", /application\/json/);
+    assert.equal(health.headers.get("cache-control"), "no-store");
+    const body = await health.json();
+    assert.equal(body.status, "ok");
+    assert.equal(body.service, "lookhere-relay");
+    assert.equal(body.version, "0.1.0");
+    assert.equal(body.sessions, 0);
+    assert.equal(body.connections, 0);
+
+    const root = await fetch(`${base}/`);
+    assert.equal(root.status, 200);
+    assert.equal((await root.json()).websocket, "/ws");
+    assert.equal(relay.sessionCount(), 0);
+});
+
+test("relays pointers, hides, pings and overlay state", async t => {
+    const { base, wsUrl, relay } = await startRelay(t);
+    const key = discoveryKey();
+    const created = await post(base, "/api/sessions", {
+        discoveryKey: key,
+        config: { maxPointers: 4, cursorTimeoutMs: 1500 }
+    });
+    assert.equal(created.status, 201);
+    assert.match(created.json.joinCode, /^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+    assert.ok(created.json.hostToken.length >= 40);
+    assert.ok(created.json.overlayToken.length >= 40);
+    assert.equal(created.json.wsUrl, wsUrl);
+    assert.equal(created.json.config.maxPointers, 4);
+
+    const host = await Client.authed(wsUrl, { role: "host", sessionId: created.json.sessionId, token: created.json.hostToken });
+    assert.equal(host.ready.role, "host");
+    assert.equal(host.ready.joinCode, created.json.joinCode);
+    assert.equal(host.ready.config.cursorTimeoutMs, 1500);
+    assert.equal(relay.sessionCount(), 1);
+
+    const joined1 = await post(base, "/api/sessions/join", { discoveryKey: key, name: "  Alice\u0000  " });
+    const joined2 = await post(base, "/api/sessions/join", { discoveryKey: key, name: "Bob" });
+    assert.equal(joined1.status, 200);
+    assert.equal(joined2.status, 200);
+    assert.equal(joined1.json.canPoint, true);
+    assert.equal(joined1.json.codeRequired, false);
+    assert.notEqual(joined1.json.viewerToken, joined2.json.viewerToken);
+
+    const v1 = await Client.authed(wsUrl, { role: "viewer", sessionId: joined1.json.sessionId, token: joined1.json.viewerToken });
+    const v2 = await Client.authed(wsUrl, { role: "viewer", sessionId: joined2.json.sessionId, token: joined2.json.viewerToken });
+    assert.equal(v1.ready.self.name, "Alice");
+    assert.equal(v2.ready.self.name, "Bob");
+    assert.notEqual(v1.ready.self.color, v2.ready.self.color);
+    assert.ok(PALETTE.includes(v1.ready.self.color));
+    assert.equal(v1.ready.canPoint, true);
+    assert.equal(v1.ready.pointers.length, 0);
+    const v1Id = v1.ready.self.id;
+    const v2Id = v2.ready.self.id;
+
+    const join1 = await host.waitFor("join");
+    assert.equal(join1.viewer.name, "Alice");
+    await host.waitFor(m => m.t === "join" && m.viewer.name === "Bob");
+
+    const overlay = await Client.authed(wsUrl, { role: "overlay", sessionId: created.json.sessionId, token: created.json.overlayToken });
+    assert.equal(overlay.ready.role, "overlay");
+    assert.equal(overlay.ready.viewers.length, 2);
+
+    v1.send({ t: "p", x: 0.123456, y: 0.98765 });
+    const pointer = await host.waitFor("p");
+    assert.equal(pointer.id, v1Id);
+    assert.equal(pointer.x, 0.1235);
+    assert.equal(pointer.y, 0.9877);
+    await v2.waitFor("p");
+    await overlay.waitFor("p");
+    await v1.expectNo("p");
+    const count = await host.waitFor("count");
+    assert.equal(count.pointing, 1);
+
+    // Out-of-range coordinates are ignored.
+    v1.send({ t: "p", x: 1.2, y: -0.2 });
+    await host.expectNo(m => m.t === "p" && m.x > 1);
+
+    v1.send({ t: "h" });
+    assert.equal((await host.waitFor("h")).id, v1Id);
+    await host.waitFor(m => m.t === "count" && m.pointing === 0);
+
+    v1.send({ t: "ping", x: 0.5, y: 0.25 });
+    const ping = await host.waitFor("ping");
+    assert.equal(ping.x, 0.5);
+    assert.equal(ping.y, 0.25);
+    assert.equal(ping.n, 1);
+    await v2.waitFor("ping");
+    await overlay.waitFor("ping");
+
+    // Overlay tokens are receive-only.
+    overlay.send({ t: "config", enabled: false });
+    overlay.send({ t: "p", x: 0.5, y: 0.5 });
+    await host.expectNo(m => m.t === "p" && m.x === 0.5);
+    const stillEnabled = await v1.waitFor(m => m.t === "state" && m.enabled !== undefined).catch(() => null);
+    assert.equal(stillEnabled, null);
+
+    // Host clears all pointers.
+    v2.send({ t: "p", x: 0.2, y: 0.2 });
+    await host.waitFor(m => m.t === "p" && m.id === v2Id);
+    host.send({ t: "clear" });
+    await v2.waitFor("clear");
+    await overlay.waitFor("clear");
+
+    // A viewer that joins later gets active pointers in the ready snapshot.
+    v2.send({ t: "p", x: 0.33, y: 0.66 });
+    await host.waitFor(m => m.t === "p" && m.id === v2Id && m.x === 0.33);
+    const joined3 = await post(base, "/api/sessions/join", { discoveryKey: key, name: "Carol" });
+    const v3 = await Client.authed(wsUrl, { role: "viewer", sessionId: joined3.json.sessionId, token: joined3.json.viewerToken });
+    assert.equal(v3.ready.pointers.length, 1);
+    assert.equal(v3.ready.pointers[0].id, v2Id);
+
+    host.close();
+    v1.close();
+    v2.close();
+    v3.close();
+    overlay.close();
+});
+
+test("enforces pause, lock, invite code and pointer limits", async t => {
+    const { base, wsUrl } = await startRelay(t);
+    const key = discoveryKey();
+    const created = await post(base, "/api/sessions", {
+        discoveryKey: key,
+        config: { enabled: true, access: "open", maxPointers: 1, cursorTimeoutMs: 1500 }
+    });
+    assert.equal(created.status, 201);
+    const host = await Client.authed(wsUrl, { role: "host", sessionId: created.json.sessionId, token: created.json.hostToken });
+
+    const joinA = await post(base, "/api/sessions/join", { discoveryKey: key, name: "Alice" });
+    assert.equal(joinA.status, 200);
+    const a = await Client.authed(wsUrl, { role: "viewer", sessionId: joinA.json.sessionId, token: joinA.json.viewerToken });
+    assert.equal(a.ready.canPoint, true);
+    assert.equal(a.ready.codeRequired, false);
+    const aId = a.ready.self.id;
+    await host.waitFor(m => m.t === "join" && m.viewer.name === "Alice");
+
+    // Pause: existing viewers stay connected and become read-only.
+    host.send({ t: "config", enabled: false });
+    const paused = await a.waitFor(m => m.t === "state" && m.enabled === false);
+    assert.equal(paused.canPoint, false);
+    a.send({ t: "p", x: 0.5, y: 0.5 });
+    assert.equal((await a.waitFor("deny")).reason, "not_allowed");
+    await host.expectNo("p");
+
+    // Enable + lock: connected viewers are still read-only.
+    host.send({ t: "config", enabled: true, access: "locked" });
+    const lockedState = await a.waitFor(m => m.t === "state" && m.access === "locked");
+    assert.equal(lockedState.canPoint, false);
+    a.send({ t: "p", x: 0.4, y: 0.4 });
+    assert.equal((await a.waitFor("deny")).reason, "not_allowed");
+    await host.expectNo("p");
+
+    // Invite-code mode: omitted code gives a read-only connection; wrong code is 403.
+    host.send({ t: "config", access: "code" });
+    const codeState = await a.waitFor(m => m.t === "state" && m.access === "code");
+    assert.equal(codeState.canPoint, false);
+    assert.equal(codeState.codeRequired, true);
+
+    const joinNoCode = await post(base, "/api/sessions/join", { discoveryKey: key, name: "NoCode" });
+    assert.equal(joinNoCode.status, 200);
+    assert.equal(joinNoCode.json.canPoint, false);
+    assert.equal(joinNoCode.json.codeRequired, true);
+    const noCode = await Client.authed(wsUrl, { role: "viewer", sessionId: joinNoCode.json.sessionId, token: joinNoCode.json.viewerToken });
+    assert.equal(noCode.ready.canPoint, false);
+    assert.equal(noCode.ready.codeRequired, true);
+
+    const wrong = await post(base, "/api/sessions/join", { discoveryKey: key, name: "Wrong", code: "AAAA-AAAA" });
+    assert.equal(wrong.status, 403);
+    assert.equal(wrong.json.error, "invalid_code");
+
+    const joinCoded = await post(base, "/api/sessions/join", {
+        discoveryKey: key,
+        name: "Coded",
+        code: created.json.joinCode.toLowerCase().replace("-", " ")
+    });
+    assert.equal(joinCoded.status, 200, JSON.stringify(joinCoded.json));
+    assert.equal(joinCoded.json.canPoint, true);
+    assert.equal(joinCoded.json.codeRequired, false);
+    const coded = await Client.authed(wsUrl, { role: "viewer", sessionId: joinCoded.json.sessionId, token: joinCoded.json.viewerToken });
+    const codedId = coded.ready.self.id;
+    assert.equal(coded.ready.canPoint, true);
+
+    // Unverified viewers remain read-only in invite-code mode.
+    a.send({ t: "p", x: 0.6, y: 0.6 });
+    assert.equal((await a.waitFor("deny")).reason, "not_allowed");
+    await host.expectNo(m => m.t === "p" && m.id === aId);
+
+    // Pointer limit: maxPointers is 1, so the first active pointer wins.
+    coded.send({ t: "p", x: 0.3, y: 0.3 });
+    assert.equal((await host.waitFor(m => m.t === "p" && m.id === codedId)).x, 0.3);
+    const joinLimit = await post(base, "/api/sessions/join", { discoveryKey: key, name: "Second", code: created.json.joinCode });
+    assert.equal(joinLimit.status, 200);
+    assert.equal(joinLimit.json.canPoint, true);
+    const second = await Client.authed(wsUrl, { role: "viewer", sessionId: joinLimit.json.sessionId, token: joinLimit.json.viewerToken });
+    second.send({ t: "p", x: 0.7, y: 0.7 });
+    assert.equal((await second.waitFor("deny")).reason, "max_pointers");
+    await host.expectNo(m => m.t === "p" && m.id === second.ready.self.id);
+
+    // After the active pointer hides, the second viewer can take the slot.
+    coded.send({ t: "h" });
+    await host.waitFor(m => m.t === "h" && m.id === codedId);
+    second.send({ t: "p", x: 0.7, y: 0.7 });
+    await host.waitFor(m => m.t === "p" && m.id === second.ready.self.id && m.x === 0.7);
+
+    // Opening access upgrades unverified viewers on the existing connection.
+    host.send({ t: "config", access: "open", maxPointers: 2 });
+    await coded.waitFor(m => m.t === "state" && m.access === "open" && m.maxPointers === 2);
+    await host.waitFor("clear");
+    const reopened = await noCode.waitFor(m => m.t === "state" && m.access === "open" && m.codeRequired === false);
+    assert.equal(reopened.canPoint, true);
+    const noCodeId = noCode.ready.self.id;
+    coded.send({ t: "p", x: 0.2, y: 0.2 });
+    await host.waitFor(m => m.t === "p" && m.id === codedId && m.x === 0.2);
+    noCode.send({ t: "p", x: 0.8, y: 0.8 });
+    await host.waitFor(m => m.t === "p" && m.id === noCodeId && m.x === 0.8);
+
+    host.close();
+    a.close();
+    noCode.close();
+    coded.close();
+    second.close();
+});
+
+test("viewer grace keeps identity for reconnects and removes stale viewers", async t => {
+    const { base, wsUrl } = await startRelay(t, { viewerGraceMs: 90 });
+    const key = discoveryKey();
+    const created = await post(base, "/api/sessions", { discoveryKey: key });
+    const host = await Client.authed(wsUrl, { role: "host", sessionId: created.json.sessionId, token: created.json.hostToken });
+
+    const joined = await post(base, "/api/sessions/join", { discoveryKey: key, name: "Reconnector" });
+    const v1 = await Client.authed(wsUrl, { role: "viewer", sessionId: joined.json.sessionId, token: joined.json.viewerToken });
+    const firstJoin = await host.waitFor("join");
+    assert.equal(firstJoin.viewer.name, "Reconnector");
+    v1.send({ t: "p", x: 0.25, y: 0.75 });
+    await host.waitFor("p");
+
+    v1.terminate();
+    await host.waitFor("h");
+    const v2 = await Client.authed(wsUrl, { role: "viewer", sessionId: joined.json.sessionId, token: joined.json.viewerToken });
+    await host.waitFor("join");
+    // Reconnect within the grace window; viewer must not be dropped afterwards.
+    await new Promise(resolve => setTimeout(resolve, 140));
+    assert.equal(host.received("leave"), false);
+
+    // Disconnect for real and wait past the grace window.
+    v2.terminate();
+    const leave = await host.waitFor("leave", 1000);
+    assert.equal(leave.id, v1.ready.self.id);
+    host.close();
+});
+
+test("host grace allows reconnect and ends the session when the host stays gone", async t => {
+    const { relay, base, wsUrl } = await startRelay(t, { hostGraceMs: 100, viewerGraceMs: 80 });
+    const key = discoveryKey();
+    const created = await post(base, "/api/sessions", { discoveryKey: key });
+    const host1 = await Client.authed(wsUrl, { role: "host", sessionId: created.json.sessionId, token: created.json.hostToken });
+
+    const joined = await post(base, "/api/sessions/join", { discoveryKey: key, name: "Viewer" });
+    const viewer = await Client.authed(wsUrl, { role: "viewer", sessionId: joined.json.sessionId, token: joined.json.viewerToken });
+    assert.equal(viewer.ready.canPoint, true);
+
+    host1.terminate();
+    const paused = await viewer.waitFor(m => m.t === "state" && m.hostConnected === false);
+    assert.equal(paused.canPoint, false);
+    await viewer.waitFor("clear");
+
+    // Reconnect before the grace timer expires.
+    const host2 = await Client.authed(wsUrl, { role: "host", sessionId: created.json.sessionId, token: created.json.hostToken });
+    const resumed = await viewer.waitFor(m => m.t === "state" && m.hostConnected === true);
+    assert.equal(resumed.canPoint, true);
+    await new Promise(resolve => setTimeout(resolve, 150));
+    assert.equal(relay.sessionCount(), 1);
+
+    host2.terminate();
+    const end = await viewer.waitFor("end", 1000);
+    assert.equal(end.reason, "host_timeout");
+    assert.equal((await viewer.waitClosed()).code, 4004);
+    assert.equal(relay.sessionCount(), 0);
+    const gone = await post(base, "/api/sessions/join", { discoveryKey: key, name: "Late" });
+    assert.equal(gone.status, 404);
+});
+
+test("ending a session closes peers and rejects stale tokens", async t => {
+    const { relay, base, wsUrl } = await startRelay(t);
+    const key = discoveryKey();
+    const created = await post(base, "/api/sessions", { discoveryKey: key });
+    const host = await Client.authed(wsUrl, { role: "host", sessionId: created.json.sessionId, token: created.json.hostToken });
+    const joined = await post(base, "/api/sessions/join", { discoveryKey: key, name: "Viewer" });
+    const viewer = await Client.authed(wsUrl, { role: "viewer", sessionId: joined.json.sessionId, token: joined.json.viewerToken });
+    const overlay = await Client.authed(wsUrl, { role: "overlay", sessionId: created.json.sessionId, token: created.json.overlayToken });
+
+    host.send({ t: "end" });
+    assert.equal((await viewer.waitFor("end")).reason, "host_ended");
+    assert.equal((await overlay.waitFor("end")).reason, "host_ended");
+    assert.equal((await viewer.waitClosed()).code, 4004);
+    assert.equal((await overlay.waitClosed()).code, 4004);
+    assert.equal((await host.waitClosed()).code, 4004);
+    assert.equal(relay.sessionCount(), 0);
+
+    const stale = await Client.open(wsUrl);
+    stale.send({ t: "auth", role: "viewer", sessionId: created.json.sessionId, token: joined.json.viewerToken });
+    assert.equal((await stale.waitClosed()).code, 4004);
+    const late = await post(base, "/api/sessions/join", { discoveryKey: key, name: "Late" });
+    assert.equal(late.status, 404);
+});
+
+test("authenticates tokens, rejects bad input and locks out code guessing", async t => {
+    const { relay, base, wsUrl } = await startRelay(t, { authTimeoutMs: 80 });
+    const key = discoveryKey();
+    const created = await post(base, "/api/sessions", { discoveryKey: key });
+    assert.equal(created.status, 201);
+
+    assert.equal((await post(base, "/api/sessions", { discoveryKey: key })).status, 409);
+    assert.equal((await post(base, "/api/sessions", { discoveryKey: "short" })).status, 400);
+    assert.equal((await post(base, "/api/sessions", { discoveryKey: discoveryKey(), config: { access: "everyone" } })).status, 400);
+
+    const wrongType = await fetch(`${base}/api/sessions`, { method: "POST", headers: { "content-type": "text/plain" }, body: "{}" });
+    assert.equal(wrongType.status, 415);
+    const tooBig = await post(base, "/api/sessions", { discoveryKey: discoveryKey(), pad: "x".repeat(5000) });
+    assert.equal(tooBig.status, 413);
+    const badJson = await post(base, "/api/sessions", "{");
+    assert.equal(badJson.status, 400);
+
+    const beforeHost = await post(base, "/api/sessions/join", { discoveryKey: key, name: "Early" });
+    assert.equal(beforeHost.status, 404);
+
+    const badHost = await Client.open(wsUrl);
+    badHost.send({ t: "auth", role: "host", sessionId: created.json.sessionId, token: "x".repeat(43) });
+    assert.equal((await badHost.waitClosed()).code, 4001);
+
+    const noAuth = await Client.open(wsUrl);
+    assert.equal((await noAuth.waitClosed()).code, 4008);
+
+    const host = await Client.authed(wsUrl, { role: "host", sessionId: created.json.sessionId, token: created.json.hostToken });
+    host.send({ t: "config", access: "code" });
+    await host.waitFor(m => m.t === "state" && m.access === "code");
+    for (let i = 0; i < LIMITS.failedCodeLimit; i++) {
+        const wrong = await post(base, "/api/sessions/join", { discoveryKey: key, name: "Guess", code: "AAAA-AAAA" });
+        assert.equal(wrong.status, 403);
+    }
+    const blocked = await post(base, "/api/sessions/join", { discoveryKey: key, name: "Guess", code: created.json.joinCode });
+    assert.equal(blocked.status, 429);
+    assert.equal(blocked.json.error, "too_many_attempts");
+
+    const port = (relay.server.address() as { port: number; }).port;
+    const otherPath = new WebSocket(`ws://127.0.0.1:${port}/nope`);
+    const err = await new Promise<Error>(resolve => otherPath.once("error", resolve));
+    assert.match(String(err), /404|Unexpected server response/);
+
+    host.close();
+});
+
+test("closes flooding sockets with the rate limit code", async t => {
+    const { base, wsUrl } = await startRelay(t);
+    const key = discoveryKey();
+    const created = await post(base, "/api/sessions", { discoveryKey: key });
+    const host = await Client.authed(wsUrl, { role: "host", sessionId: created.json.sessionId, token: created.json.hostToken });
+    const joined = await post(base, "/api/sessions/join", { discoveryKey: key, name: "Flood" });
+    const viewer = await Client.authed(wsUrl, { role: "viewer", sessionId: joined.json.sessionId, token: joined.json.viewerToken });
+
+    for (let i = 0; i < 100; i++) viewer.send({ t: "ping", x: 0.5, y: 0.5 });
+    const closed = await viewer.waitClosed(1500);
+    assert.equal(closed.code, 4002);
+    host.close();
+});
+
+test("palette has enough unique colors for a full session", () => {
+    assert.equal(new Set(PALETTE).size, PALETTE.length);
+    assert.ok(PALETTE.length >= LIMITS.maxViewersPerSession);
+});
+
+test("rejects a malformed WebSocket upgrade target without crashing", async t => {
+    const { relay, base, wsUrl } = await startRelay(t);
+    const port = (relay.server.address() as { port: number; }).port;
+    const reply = await new Promise<string>((resolve, reject) => {
+        const socket = connect(port, "127.0.0.1", () => {
+            socket.write(
+                "GET // HTTP/1.1\r\n" +
+                "Host: localhost\r\n" +
+                "Connection: Upgrade\r\n" +
+                "Upgrade: websocket\r\n" +
+                "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+                "Sec-WebSocket-Version: 13\r\n\r\n"
+            );
+        });
+        let data = "";
+        socket.setEncoding("utf8");
+        socket.on("data", chunk => { data += chunk; });
+        socket.on("close", () => resolve(data));
+        socket.on("error", reject);
+        const timer = setTimeout(() => {
+            socket.destroy();
+            resolve(data);
+        }, 1500);
+        timer.unref?.();
+    });
+    assert.match(reply, /^HTTP\/1\.1 400 /);
+
+    const health = await fetch(`${base}/health`);
+    assert.equal(health.status, 200);
+    const key = discoveryKey();
+    const created = await post(base, "/api/sessions", { discoveryKey: key });
+    assert.equal(created.status, 201);
+    const host = await Client.authed(wsUrl, { role: "host", sessionId: created.json.sessionId, token: created.json.hostToken });
+    host.close();
+});
+
+test("scopes invite-code lockout per client and keeps read-only joins available", async t => {
+    const { base, wsUrl } = await startRelay(t, { trustProxy: true });
+    const key = discoveryKey();
+    const created = await post(base, "/api/sessions", { discoveryKey: key, config: { access: "code" } });
+    assert.equal(created.status, 201);
+    const host = await Client.authed(wsUrl, { role: "host", sessionId: created.json.sessionId, token: created.json.hostToken });
+
+    const guesser = { "x-forwarded-for": "203.0.113.7" };
+    for (let i = 0; i < LIMITS.failedCodeLimit; i++) {
+        const wrong = await post(base, "/api/sessions/join", { discoveryKey: key, name: "Guess", code: "AAAA-AAAA" }, guesser);
+        assert.equal(wrong.status, 403);
+    }
+    const locked = await post(base, "/api/sessions/join", { discoveryKey: key, name: "Guess", code: created.json.joinCode }, guesser);
+    assert.equal(locked.status, 429);
+    assert.equal(locked.json.error, "too_many_attempts");
+
+    const readOnly = await post(base, "/api/sessions/join", { discoveryKey: key, name: "Watching" }, guesser);
+    assert.equal(readOnly.status, 200);
+    assert.equal(readOnly.json.canPoint, false);
+    assert.equal(readOnly.json.codeRequired, true);
+
+    const otherClient = { "x-forwarded-for": "198.51.100.9" };
+    const allowed = await post(base, "/api/sessions/join", { discoveryKey: key, name: "Allowed", code: created.json.joinCode }, otherClient);
+    assert.equal(allowed.status, 200);
+    assert.equal(allowed.json.canPoint, true);
+    const viewer = await Client.authed(wsUrl, { role: "viewer", sessionId: allowed.json.sessionId, token: allowed.json.viewerToken });
+    assert.equal(viewer.ready.canPoint, true);
+
+    host.close();
+    viewer.close();
+});
+
+test("unconnected join placeholders do not consume session capacity", async t => {
+    const { base, wsUrl } = await startRelay(t, { maxViewersPerSession: 2, viewerGraceMs: 2000 });
+    const key = discoveryKey();
+    const created = await post(base, "/api/sessions", { discoveryKey: key });
+    const host = await Client.authed(wsUrl, { role: "host", sessionId: created.json.sessionId, token: created.json.hostToken });
+
+    const pending1 = await post(base, "/api/sessions/join", { discoveryKey: key, name: "Pending1" });
+    const pending2 = await post(base, "/api/sessions/join", { discoveryKey: key, name: "Pending2" });
+    assert.equal(pending1.status, 200);
+    assert.equal(pending2.status, 200);
+
+    const real = await post(base, "/api/sessions/join", { discoveryKey: key, name: "Real" });
+    assert.equal(real.status, 200);
+    const viewer = await Client.authed(wsUrl, { role: "viewer", sessionId: real.json.sessionId, token: real.json.viewerToken });
+    assert.equal(viewer.ready.self.name, "Real");
+
+    const stale = await Client.open(wsUrl);
+    stale.send({ t: "auth", role: "viewer", sessionId: pending1.json.sessionId, token: pending1.json.viewerToken });
+    assert.equal((await stale.waitClosed()).code, 4001);
+
+    const second = await post(base, "/api/sessions/join", { discoveryKey: key, name: "Second" });
+    assert.equal(second.status, 200);
+    const viewer2 = await Client.authed(wsUrl, { role: "viewer", sessionId: second.json.sessionId, token: second.json.viewerToken });
+    assert.equal(viewer2.ready.self.name, "Second");
+    assert.notEqual(viewer.ready.self.color, viewer2.ready.self.color);
+
+    const full = await post(base, "/api/sessions/join", { discoveryKey: key, name: "Overflow" });
+    assert.equal(full.status, 429);
+    assert.equal(full.json.error, "session_full");
+
+    host.close();
+    viewer.close();
+    viewer2.close();
+});

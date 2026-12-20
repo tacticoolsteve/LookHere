@@ -1,0 +1,255 @@
+import { isEditableTarget, matchesAnyHotkey } from "./hotkeys";
+import { overlayEngine } from "./overlayDom";
+import { roundCoordinate } from "./protocol";
+import { settings } from "./settings";
+import { viewerManager, type ViewerSnapshot } from "./viewer";
+
+const SEND_INTERVAL_MS = 38; // ~26 Hz; inside the 20-30 Hz target
+const HEARTBEAT_MS = 700;
+const RECORDER_SELECTOR = "[data-lookhere-recorder]";
+const INTERACTIVE_SELECTOR = "input, textarea, select, button, a, [contenteditable], [role='textbox'], [data-lookhere]";
+
+/**
+ * Turns the local mouse and the hold-to-point hotkey into normalized pointer frames.
+ * It only sends relay messages. It never moves, clicks, or injects input into any OS cursor.
+ */
+export class PointerInputController {
+    private started = false;
+    private viewerState: ViewerSnapshot | null = null;
+    private readonly pressed = new Set<string>();
+    private hotkeyDown = false;
+    private suspendedUntilRelease = false;
+    private shown = false;
+    private lastClientPos: { x: number; y: number; } | null = null;
+    private pendingPos: { x: number; y: number; } | null = null;
+    private lastSentPos: { x: number; y: number; } | null = null;
+    private lastSentAt = 0;
+    private sendTimer: number | null = null;
+    private heartbeatTimer: number | null = null;
+    private lastDenySeq = 0;
+
+    private readonly onKeyDown = (event: KeyboardEvent) => {
+        if (event.repeat) return;
+        if (!this.viewerState?.active) return;
+        if (this.isIgnoredKeyTarget(event.target)) return;
+
+        this.pressed.add(event.code);
+        const wasDown = this.hotkeyDown;
+        this.updateHotkeyState(event);
+        if (this.hotkeyDown || wasDown) {
+            // Keep Space from scrolling and Alt from opening menus while pointing.
+            event.preventDefault();
+        }
+    };
+
+    private readonly onKeyUp = (event: KeyboardEvent) => {
+        if (!this.pressed.has(event.code)) return;
+        this.pressed.delete(event.code);
+        this.updateHotkeyState();
+    };
+
+    private readonly onPointerMove = (event: PointerEvent) => {
+        this.lastClientPos = { x: event.clientX, y: event.clientY };
+        if (!this.hotkeyDown || this.suspendedUntilRelease) return;
+        if (!this.viewerState?.active || !this.viewerState.canPoint) return;
+        this.queueFromLastPos();
+    };
+
+    private readonly onPointerDown = (event: PointerEvent) => {
+        if (event.button !== 0 || !this.hotkeyDown || this.suspendedUntilRelease) return;
+        if (!this.viewerState?.active || !this.viewerState.canPoint) return;
+        if (this.isIgnoredClickTarget(event.target)) return;
+        const normalized = overlayEngine.normalizeClientPoint(event.clientX, event.clientY);
+        if (!normalized) return;
+        viewerManager.sendPing(roundCoordinate(normalized.x), roundCoordinate(normalized.y));
+    };
+
+    private readonly onBlur = () => this.resetInput();
+    private readonly onVisibility = () => {
+        if (document.visibilityState === "hidden") this.resetInput();
+    };
+    private readonly onFocusIn = (event: FocusEvent) => {
+        const target = event.target;
+        if (this.isIgnoredKeyTarget(target) || this.isIgnoredClickTarget(target)) this.resetInput();
+    };
+
+    start(): void {
+        if (this.started) return;
+        this.started = true;
+        window.addEventListener("keydown", this.onKeyDown, false);
+        window.addEventListener("keyup", this.onKeyUp, false);
+        window.addEventListener("pointermove", this.onPointerMove, { passive: true });
+        window.addEventListener("pointerdown", this.onPointerDown, { passive: true });
+        window.addEventListener("blur", this.onBlur);
+        document.addEventListener("focusin", this.onFocusIn);
+        document.addEventListener("visibilitychange", this.onVisibility);
+    }
+
+    stop(): void {
+        if (!this.started) return;
+        this.started = false;
+        window.removeEventListener("keydown", this.onKeyDown, false);
+        window.removeEventListener("keyup", this.onKeyUp, false);
+        window.removeEventListener("pointermove", this.onPointerMove);
+        window.removeEventListener("pointerdown", this.onPointerDown);
+        window.removeEventListener("blur", this.onBlur);
+        document.removeEventListener("focusin", this.onFocusIn);
+        document.removeEventListener("visibilitychange", this.onVisibility);
+        this.resetInput();
+    }
+
+    updateViewerState(state: ViewerSnapshot): void {
+        this.viewerState = state;
+        if (!state.active) {
+            this.resetInput();
+            this.lastDenySeq = state.denySeq;
+            return;
+        }
+        if (state.denySeq !== this.lastDenySeq) {
+            this.lastDenySeq = state.denySeq;
+            if (this.hotkeyDown) {
+                this.suspendedUntilRelease = true;
+                this.hideShownPointer();
+            }
+        }
+        if (!state.canPoint) {
+            this.hideShownPointer();
+            return;
+        }
+        if (this.hotkeyDown && !this.suspendedUntilRelease) {
+            this.queueFromLastPos();
+        }
+    }
+
+    private isIgnoredKeyTarget(target: EventTarget | null): boolean {
+        if (target instanceof Element && target.closest(RECORDER_SELECTOR)) return true;
+        return isEditableTarget(target);
+    }
+
+    private isIgnoredClickTarget(target: EventTarget | null): boolean {
+        if (!(target instanceof Element)) return false;
+        return !!target.closest(INTERACTIVE_SELECTOR);
+    }
+
+    private bindings(): [string, string] {
+        return [settings.store.holdHotkey || "", settings.store.altHotkey || ""];
+    }
+
+    private updateHotkeyState(event?: KeyboardEvent): void {
+        const [primary, alternate] = this.bindings();
+        const matched = matchesAnyHotkey([primary, alternate], this.pressed);
+        if (matched) {
+            if (!this.hotkeyDown) {
+                this.hotkeyDown = true;
+                this.suspendedUntilRelease = false;
+                this.lastSentAt = 0;
+                this.startHeartbeat();
+                this.queueFromLastPos();
+            }
+            if (event) event.preventDefault();
+            return;
+        }
+        if (this.hotkeyDown) {
+            this.hotkeyDown = false;
+            this.suspendedUntilRelease = false;
+            this.stopHeartbeat();
+            this.hideShownPointer();
+        }
+    }
+
+    private startHeartbeat(): void {
+        this.stopHeartbeat();
+        this.heartbeatTimer = window.setInterval(() => this.heartbeat(), HEARTBEAT_MS);
+    }
+
+    private stopHeartbeat(): void {
+        if (this.heartbeatTimer !== null) {
+            clearInterval(this.heartbeatTimer);
+            this.heartbeatTimer = null;
+        }
+    }
+
+    private heartbeat(): void {
+        if (!this.hotkeyDown || this.suspendedUntilRelease) return;
+        if (!this.viewerState?.active || !this.viewerState.canPoint) {
+            this.hideShownPointer();
+            return;
+        }
+        if (this.pendingPos) {
+            this.flushSend(true);
+            return;
+        }
+        if (!this.lastClientPos) return;
+        const pos = overlayEngine.normalizeClientPoint(this.lastClientPos.x, this.lastClientPos.y);
+        if (!pos) {
+            this.hideShownPointer();
+            return;
+        }
+        // Do not resend a stationary position. The relay hides pointers that stop moving
+        // after the pointer timeout; the next real mouse move sends a fresh frame.
+    }
+
+    private queueFromLastPos(): void {
+        if (!this.hotkeyDown || this.suspendedUntilRelease) return;
+        if (!this.lastClientPos || !this.viewerState?.active || !this.viewerState.canPoint) return;
+        const pos = overlayEngine.normalizeClientPoint(this.lastClientPos.x, this.lastClientPos.y);
+        if (!pos) {
+            this.hideShownPointer();
+            return;
+        }
+        this.pendingPos = { x: roundCoordinate(pos.x), y: roundCoordinate(pos.y) };
+        this.flushSend(false);
+        if (this.pendingPos) this.scheduleSend();
+    }
+
+    private flushSend(force: boolean): void {
+        if (!this.pendingPos) return;
+        if (!this.hotkeyDown || this.suspendedUntilRelease || !this.viewerState?.active || !this.viewerState.canPoint) {
+            this.pendingPos = null;
+            return;
+        }
+        const now = performance.now();
+        if (!force && now - this.lastSentAt < SEND_INTERVAL_MS) return;
+        const pos = this.pendingPos;
+        this.pendingPos = null;
+        if (this.shown && this.lastSentPos && this.lastSentPos.x === pos.x && this.lastSentPos.y === pos.y) return;
+        if (viewerManager.sendPointer(pos.x, pos.y)) {
+            this.shown = true;
+            this.lastSentPos = pos;
+            this.lastSentAt = now;
+        }
+    }
+
+    private scheduleSend(): void {
+        if (this.sendTimer !== null) return;
+        const wait = Math.max(0, SEND_INTERVAL_MS - (performance.now() - this.lastSentAt));
+        this.sendTimer = window.setTimeout(() => {
+            this.sendTimer = null;
+            this.flushSend(false);
+            if (this.pendingPos) this.scheduleSend();
+        }, wait);
+    }
+
+    private hideShownPointer(): void {
+        if (this.sendTimer !== null) {
+            clearTimeout(this.sendTimer);
+            this.sendTimer = null;
+        }
+        this.pendingPos = null;
+        if (this.shown) {
+            viewerManager.sendHide();
+            this.shown = false;
+        }
+        this.lastSentPos = null;
+    }
+
+    private resetInput(): void {
+        this.pressed.clear();
+        this.hotkeyDown = false;
+        this.suspendedUntilRelease = false;
+        this.stopHeartbeat();
+        this.hideShownPointer();
+    }
+}
+
+export const pointerInput = new PointerInputController();

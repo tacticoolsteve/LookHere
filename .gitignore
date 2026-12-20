@@ -1,0 +1,19 @@
+# Dependencies and build output
+node_modules/
+server/dist/
+overlay/dist/
+overlay/**/bin/
+overlay/**/obj/
+release/
+*.log
+
+# Local reference checkouts and extraction scratch files
+.vencord-ref/
+.discord-ref/
+research/
+
+# Local tooling
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

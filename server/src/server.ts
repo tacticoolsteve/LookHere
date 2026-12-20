@@ -1,0 +1,1121 @@
+import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { Duplex } from "node:stream";
+import { WebSocket, WebSocketServer, type RawData } from "ws";
+
+import {
+    clamp01,
+    createJoinCode,
+    DEFAULT_CONFIG,
+    isNormalizedCoordinate,
+    isValidDiscoveryKey,
+    LIMITS,
+    normalizeConfigPatch,
+    normalizeJoinCode,
+    PALETTE,
+    PROTOCOL_VERSION,
+    sanitizeName,
+    SERVICE_VERSION,
+    WS_PATH,
+    type AccessMode,
+    type SessionConfig
+} from "./protocol.js";
+
+export interface LookHereServerOptions {
+    hostGraceMs?: number;
+    viewerGraceMs?: number;
+    authTimeoutMs?: number;
+    heartbeatMs?: number;
+    pointerSweepMs?: number;
+    sessionMaxAgeMs?: number;
+    maxSessions?: number;
+    maxViewersPerSession?: number;
+    maxConnectionsPerIp?: number;
+    trustProxy?: boolean;
+    log?: (line: string) => void;
+}
+
+export interface LookHereServer {
+    server: Server;
+    wss: WebSocketServer;
+    listen(port: number, host?: string): Promise<number>;
+    close(): Promise<void>;
+    sessionCount(): number;
+    connectionCount(): number;
+}
+
+interface TokenBucket {
+    tokens: number;
+    updatedAt: number;
+    readonly capacity: number;
+    readonly refillPerSecond: number;
+}
+
+interface RateEntry {
+    bucket: TokenBucket;
+    lastSeen: number;
+}
+
+interface Viewer {
+    id: string;
+    tokenHash: string;
+    name: string;
+    color: string;
+    codeVerified: boolean;
+    connectedOnce: boolean;
+    socket: WebSocket | null;
+    disconnectTimer: NodeJS.Timeout | null;
+    pointer: { x: number; y: number; lastSeen: number; } | null;
+    pingSeq: number;
+    lastDenyAt: number;
+    lastDenyReason: string;
+}
+
+interface Session {
+    id: string;
+    discoveryKey: string;
+    hostTokenHash: string;
+    overlayTokenHash: string;
+    joinCode: string;
+    config: SessionConfig;
+    createdAt: number;
+    hostSocket: WebSocket | null;
+    hostConnected: boolean;
+    hostTimer: NodeJS.Timeout | null;
+    overlaySockets: Set<WebSocket>;
+    viewers: Map<string, Viewer>;
+    viewersByToken: Map<string, string>;
+    pointers: Map<string, { x: number; y: number; lastSeen: number; }>;
+    pointerSweepTimer: NodeJS.Timeout | null;
+    maxAgeTimer: NodeJS.Timeout | null;
+    codeFailures: Map<string, { attempts: number; windowStart: number; }>;
+    ended: boolean;
+}
+
+interface SocketState {
+    ip: string;
+    bucket: TokenBucket;
+    authTimer: NodeJS.Timeout | null;
+    authed: boolean;
+    role: "host" | "viewer" | "overlay" | null;
+    sessionId: string | null;
+    viewerId: string | null;
+    alive: boolean;
+}
+
+function sha256(value: string): string {
+    return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+function safeHashEqual(actualHex: string, expectedHex: string): boolean {
+    const a = Buffer.from(actualHex, "hex");
+    const b = Buffer.from(expectedHex, "hex");
+    return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function makeBucket(capacity: number, refillPerSecond: number, now = Date.now()): TokenBucket {
+    return { tokens: capacity, updatedAt: now, capacity, refillPerSecond };
+}
+
+function takeToken(bucket: TokenBucket, now = Date.now(), cost = 1): boolean {
+    const elapsed = Math.max(0, now - bucket.updatedAt) / 1000;
+    bucket.tokens = Math.min(bucket.capacity, bucket.tokens + elapsed * bucket.refillPerSecond);
+    bucket.updatedAt = now;
+    if (bucket.tokens < cost) return false;
+    bucket.tokens -= cost;
+    return true;
+}
+
+function parseToken(value: unknown): value is string {
+    return typeof value === "string" && value.length >= 24 && value.length <= 128;
+}
+
+function jsonString(value: unknown): string | null {
+    return JSON.stringify(value);
+}
+
+class RateLimiter {
+    private readonly entries = new Map<string, RateEntry>();
+
+    consume(key: string, capacity: number, refillPerSecond: number, now = Date.now()): boolean {
+        let entry = this.entries.get(key);
+        if (!entry) {
+            entry = { bucket: makeBucket(capacity, refillPerSecond, now), lastSeen: now };
+            this.entries.set(key, entry);
+        }
+        entry.lastSeen = now;
+        return takeToken(entry.bucket, now);
+    }
+
+    prune(now = Date.now(), maxIdleMs = 10 * 60 * 1000): void {
+        for (const [key, entry] of this.entries) {
+            if (now - entry.lastSeen > maxIdleMs) this.entries.delete(key);
+        }
+    }
+
+    clear(): void {
+        this.entries.clear();
+    }
+}
+
+export function createLookHereServer(options: LookHereServerOptions = {}): LookHereServer {
+    const opts = {
+        hostGraceMs: options.hostGraceMs ?? LIMITS.hostGraceMs,
+        viewerGraceMs: options.viewerGraceMs ?? LIMITS.viewerGraceMs,
+        authTimeoutMs: options.authTimeoutMs ?? LIMITS.authTimeoutMs,
+        heartbeatMs: options.heartbeatMs ?? 30000,
+        pointerSweepMs: options.pointerSweepMs ?? 500,
+        sessionMaxAgeMs: options.sessionMaxAgeMs ?? LIMITS.sessionMaxAgeMs,
+        maxSessions: options.maxSessions ?? LIMITS.maxSessions,
+        maxViewersPerSession: options.maxViewersPerSession ?? LIMITS.maxViewersPerSession,
+        maxConnectionsPerIp: options.maxConnectionsPerIp ?? LIMITS.maxConnectionsPerIp,
+        trustProxy: options.trustProxy ?? process.env.TRUST_PROXY === "1",
+        log: options.log ?? (() => { })
+    };
+
+    const sessions = new Map<string, Session>();
+    const sessionsByDiscovery = new Map<string, string>();
+    const sockets = new Map<WebSocket, SocketState>();
+    const httpLimiter = new RateLimiter();
+    const openByIp = new Map<string, number>();
+    const startedAt = Date.now();
+    let connectionCount = 0;
+    let closed = false;
+
+    const wss = new WebSocketServer({
+        noServer: true,
+        perMessageDeflate: false,
+        maxPayload: LIMITS.wsPayloadBytes
+    });
+
+    const hostIpOf = (req: IncomingMessage): string => {
+        if (opts.trustProxy) {
+            const forwarded = req.headers["x-forwarded-for"];
+            const raw = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+            const first = raw?.split(",")[0]?.trim();
+            if (first) return first;
+        }
+        return req.socket.remoteAddress ?? "unknown";
+    };
+
+    const publicWsUrl = (req: IncomingMessage): string => {
+        const forwarded = req.headers["x-forwarded-proto"];
+        const protoRaw = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+        const proto = protoRaw?.split(",")[0]?.trim() || ((req.socket as { encrypted?: boolean; }).encrypted ? "https" : "http");
+        const host = req.headers.host || "127.0.0.1";
+        return `${proto === "https" ? "wss" : "ws"}://${host}${WS_PATH}`;
+    };
+
+    function sendRaw(ws: WebSocket | null, payload: string, droppable = false): void {
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        // Pointer frames are disposable. Never queue stale positions for slow clients.
+        if (droppable && ws.bufferedAmount > 32768) return;
+        if (!droppable && ws.bufferedAmount > 262144) {
+            ws.terminate();
+            return;
+        }
+        ws.send(payload, err => {
+            if (err) opts.log("ws send failed");
+        });
+    }
+
+    function send(ws: WebSocket | null, message: unknown, droppable = false): void {
+        const payload = jsonString(message);
+        if (payload) sendRaw(ws, payload, droppable);
+    }
+
+    function closeSocket(ws: WebSocket | null, code: number, reason: string): void {
+        if (!ws || ws.readyState === WebSocket.CLOSED) return;
+        if (ws.readyState === WebSocket.OPEN) ws.close(code, reason.slice(0, 100));
+        else ws.terminate();
+    }
+
+    function statePayload(session: Session, canPoint: boolean, codeRequired: boolean): string {
+        return JSON.stringify({
+            t: "state",
+            enabled: session.config.enabled,
+            access: session.config.access,
+            maxPointers: session.config.maxPointers,
+            cursorTimeoutMs: session.config.cursorTimeoutMs,
+            hostConnected: session.hostConnected,
+            canPoint,
+            codeRequired
+        });
+    }
+
+    function broadcastState(session: Session): void {
+        if (session.ended) return;
+        const hostCanPoint = false;
+        sendRaw(session.hostSocket, statePayload(session, hostCanPoint, false));
+        const overlayPayload = statePayload(session, false, false);
+        for (const ws of session.overlaySockets) sendRaw(ws, overlayPayload);
+        for (const viewer of session.viewers.values()) {
+            if (!viewer.socket) continue;
+            const canPoint = canViewerPoint(session, viewer);
+            const codeRequired = session.config.access === "code" && !viewer.codeVerified;
+            sendRaw(viewer.socket, statePayload(session, canPoint, codeRequired));
+        }
+    }
+
+    function viewerPayload(viewer: Viewer): { id: string; name: string; color: string; } {
+        return { id: viewer.id, name: viewer.name, color: viewer.color };
+    }
+
+    function pointersPayload(session: Session): Array<{ id: string; x: number; y: number; }> {
+        return [...session.pointers.entries()].map(([id, p]) => ({ id, x: p.x, y: p.y }));
+    }
+
+    function viewersPayload(session: Session): Array<{ id: string; name: string; color: string; }> {
+        return [...session.viewers.values()].filter(v => v.socket).map(viewerPayload);
+    }
+
+    function broadcastPeers(session: Session, payload: string, exclude?: WebSocket, droppable = false): void {
+        if (session.ended) return;
+        if (session.hostSocket && session.hostSocket !== exclude) sendRaw(session.hostSocket, payload, droppable);
+        for (const ws of session.overlaySockets) {
+            if (ws !== exclude) sendRaw(ws, payload, droppable);
+        }
+        for (const viewer of session.viewers.values()) {
+            if (viewer.socket && viewer.socket !== exclude) sendRaw(viewer.socket, payload, droppable);
+        }
+    }
+
+    function canViewerPoint(session: Session, viewer: Viewer): boolean {
+        if (!session.hostConnected || !session.config.enabled) return false;
+        switch (session.config.access) {
+            case "open": return true;
+            case "code": return viewer.codeVerified;
+            case "locked": return false;
+        }
+    }
+
+    function stopPointerSweep(session: Session): void {
+        if (session.pointerSweepTimer) {
+            clearInterval(session.pointerSweepTimer);
+            session.pointerSweepTimer = null;
+        }
+    }
+
+    function clearPointers(session: Session): void {
+        stopPointerSweep(session);
+        for (const viewer of session.viewers.values()) viewer.pointer = null;
+        session.pointers.clear();
+        broadcastPeers(session, JSON.stringify({ t: "clear" }));
+    }
+
+    function removeActivePointer(session: Session, viewer: Viewer, notify: boolean): void {
+        if (!viewer.pointer) return;
+        viewer.pointer = null;
+        session.pointers.delete(viewer.id);
+        if (notify) {
+            broadcastPeers(session, JSON.stringify({ t: "h", id: viewer.id }));
+            broadcastPeers(session, JSON.stringify({ t: "count", pointing: session.pointers.size }));
+        }
+        if (session.pointers.size === 0) stopPointerSweep(session);
+    }
+
+    function sweepPointers(session: Session): void {
+        if (session.ended) return;
+        const now = Date.now();
+        const ttl = session.config.cursorTimeoutMs + 250;
+        let removed = false;
+        for (const [id, pointer] of session.pointers) {
+            if (now - pointer.lastSeen <= ttl) continue;
+            const viewer = session.viewers.get(id);
+            if (viewer) viewer.pointer = null;
+            session.pointers.delete(id);
+            removed = true;
+            broadcastPeers(session, JSON.stringify({ t: "h", id }));
+        }
+        if (removed) {
+            broadcastPeers(session, JSON.stringify({ t: "count", pointing: session.pointers.size }));
+        }
+        if (session.pointers.size === 0) stopPointerSweep(session);
+    }
+
+    function ensurePointerSweep(session: Session): void {
+        if (session.pointerSweepTimer) return;
+        session.pointerSweepTimer = setInterval(() => sweepPointers(session), opts.pointerSweepMs);
+        session.pointerSweepTimer.unref?.();
+    }
+
+    function clearTimer(timer: NodeJS.Timeout | null): null {
+        if (timer) clearTimeout(timer);
+        return null;
+    }
+
+    function endSession(session: Session, reason: string): void {
+        if (session.ended) return;
+        session.ended = true;
+        stopPointerSweep(session);
+        session.hostTimer = clearTimer(session.hostTimer);
+        session.maxAgeTimer = clearTimer(session.maxAgeTimer);
+        sessions.delete(session.id);
+        if (sessionsByDiscovery.get(session.discoveryKey) === session.id) {
+            sessionsByDiscovery.delete(session.discoveryKey);
+        }
+
+        const payload = JSON.stringify({ t: "end", reason });
+        const allSockets: WebSocket[] = [];
+        if (session.hostSocket) allSockets.push(session.hostSocket);
+        allSockets.push(...session.overlaySockets);
+        for (const viewer of session.viewers.values()) {
+            viewer.disconnectTimer = clearTimer(viewer.disconnectTimer);
+            if (viewer.socket) allSockets.push(viewer.socket);
+        }
+        for (const ws of allSockets) {
+            sendRaw(ws, payload);
+            closeSocket(ws, 4004, reason);
+        }
+        session.hostSocket = null;
+        session.overlaySockets.clear();
+        session.viewers.clear();
+        session.viewersByToken.clear();
+        session.pointers.clear();
+        opts.log(`session ended (${reason})`);
+    }
+
+    function armHostExpiry(session: Session): void {
+        session.hostTimer = clearTimer(session.hostTimer);
+        session.hostTimer = setTimeout(() => {
+            session.hostTimer = null;
+            if (!session.ended && !session.hostConnected) endSession(session, "host_timeout");
+        }, opts.hostGraceMs);
+        session.hostTimer.unref?.();
+    }
+
+    function removeViewer(session: Session, viewerId: string, broadcastLeave: boolean): void {
+        if (session.ended) return;
+        const viewer = session.viewers.get(viewerId);
+        if (!viewer || viewer.socket) return;
+        viewer.disconnectTimer = clearTimer(viewer.disconnectTimer);
+        session.viewers.delete(viewerId);
+        session.viewersByToken.delete(viewer.tokenHash);
+        session.pointers.delete(viewerId);
+        if (broadcastLeave) {
+            broadcastPeers(session, JSON.stringify({ t: "leave", id: viewerId }));
+            broadcastPeers(session, JSON.stringify({ t: "count", pointing: session.pointers.size }));
+        }
+        if (session.pointers.size === 0) stopPointerSweep(session);
+    }
+
+    function detachViewerSocket(session: Session, viewer: Viewer, ws: WebSocket): void {
+        if (viewer.socket !== ws) return;
+        viewer.socket = null;
+        removeActivePointer(session, viewer, true);
+        viewer.disconnectTimer = clearTimer(viewer.disconnectTimer);
+        viewer.disconnectTimer = setTimeout(() => {
+            viewer.disconnectTimer = null;
+            removeViewer(session, viewer.id, true);
+        }, opts.viewerGraceMs);
+        viewer.disconnectTimer.unref?.();
+    }
+
+    function detachHostSocket(session: Session, ws: WebSocket): void {
+        if (session.hostSocket !== ws) return;
+        session.hostSocket = null;
+        session.hostConnected = false;
+        clearPointers(session);
+        broadcastState(session);
+        armHostExpiry(session);
+    }
+
+    function pickColor(session: Session): string {
+        const used = new Set([...session.viewers.values()].map(v => v.color));
+        for (const color of PALETTE) {
+            if (!used.has(color)) return color;
+        }
+        return PALETTE[randomInt(PALETTE.length)]!;
+    }
+
+    function newViewerId(session: Session): string {
+        for (let i = 0; i < 10; i++) {
+            const id = randomBytes(5).toString("base64url");
+            if (!session.viewers.has(id)) return id;
+        }
+        return randomBytes(8).toString("base64url");
+    }
+
+    function denyViewer(viewer: Viewer, reason: string, now: number): void {
+        if (viewer.lastDenyReason === reason && now - viewer.lastDenyAt <= 1000) return;
+        viewer.lastDenyAt = now;
+        viewer.lastDenyReason = reason;
+        send(viewer.socket, { t: "deny", reason });
+    }
+
+    function handlePointer(session: Session, viewer: Viewer, msg: Record<string, unknown>): void {
+        if (!isNormalizedCoordinate(msg.x) || !isNormalizedCoordinate(msg.y)) return;
+        const now = Date.now();
+        const allowed = canViewerPoint(session, viewer);
+        if (!allowed) {
+            removeActivePointer(session, viewer, true);
+            denyViewer(viewer, "not_allowed", now);
+            return;
+        }
+
+        const active = viewer.pointer !== null;
+        if (!active && session.pointers.size >= session.config.maxPointers) {
+            denyViewer(viewer, "max_pointers", now);
+            return;
+        }
+
+        const x = Math.round(clamp01(msg.x) * 10000) / 10000;
+        const y = Math.round(clamp01(msg.y) * 10000) / 10000;
+        const entry = { x, y, lastSeen: now };
+        viewer.pointer = entry;
+        session.pointers.set(viewer.id, entry);
+        ensurePointerSweep(session);
+        if (!active) {
+            broadcastPeers(session, JSON.stringify({ t: "count", pointing: session.pointers.size }));
+        }
+        broadcastPeers(
+            session,
+            JSON.stringify({ t: "p", id: viewer.id, x, y }),
+            viewer.socket ?? undefined,
+            true
+        );
+    }
+
+    function handleHostMessage(session: Session, msg: Record<string, unknown>): void {
+        switch (msg.t) {
+            case "config": {
+                const next = normalizeConfigPatch(msg, session.config);
+                if (!next) return;
+                const changed = (Object.keys(next) as Array<keyof SessionConfig>).some(k => next[k] !== session.config[k]);
+                if (!changed) {
+                    broadcastState(session);
+                    return;
+                }
+                clearPointers(session);
+                for (const viewer of session.viewers.values()) viewer.lastDenyReason = "";
+                session.config = next;
+                broadcastState(session);
+                return;
+            }
+            case "clear": {
+                clearPointers(session);
+                return;
+            }
+            case "end": {
+                endSession(session, "host_ended");
+                return;
+            }
+            default:
+                return;
+        }
+    }
+
+    function handleViewerMessage(session: Session, viewer: Viewer, state: SocketState, msg: Record<string, unknown>): void {
+        switch (msg.t) {
+            case "p":
+                handlePointer(session, viewer, msg);
+                return;
+            case "h":
+                removeActivePointer(session, viewer, true);
+                return;
+            case "ping": {
+                if (!isNormalizedCoordinate(msg.x) || !isNormalizedCoordinate(msg.y)) return;
+                if (!canViewerPoint(session, viewer)) return;
+                const x = Math.round(clamp01(msg.x) * 10000) / 10000;
+                const y = Math.round(clamp01(msg.y) * 10000) / 10000;
+                viewer.pingSeq = (viewer.pingSeq + 1) % 1_000_000;
+                broadcastPeers(
+                    session,
+                    JSON.stringify({ t: "ping", id: viewer.id, x, y, n: viewer.pingSeq }),
+                    viewer.socket ?? undefined
+                );
+                return;
+            }
+            default:
+                return;
+        }
+    }
+
+    function handleAuth(ws: WebSocket, state: SocketState, msg: Record<string, unknown>): void {
+        if (state.authed) {
+            closeSocket(ws, 4001, "already_authenticated");
+            return;
+        }
+        const { role, sessionId, token } = msg;
+        if ((role !== "host" && role !== "viewer" && role !== "overlay") || typeof sessionId !== "string" || !parseToken(token)) {
+            closeSocket(ws, 4001, "bad_auth");
+            return;
+        }
+        const session = sessions.get(sessionId);
+        if (!session || session.ended) {
+            closeSocket(ws, 4004, "session_ended");
+            return;
+        }
+        const tokenHash = sha256(token);
+        state.authTimer = clearTimer(state.authTimer);
+
+        if (role === "host") {
+            if (!safeHashEqual(tokenHash, session.hostTokenHash)) {
+                closeSocket(ws, 4001, "bad_auth");
+                return;
+            }
+            if (session.hostSocket && session.hostSocket !== ws) {
+                closeSocket(session.hostSocket, 4001, "replaced");
+            }
+            session.hostSocket = ws;
+            session.hostConnected = true;
+            session.hostTimer = clearTimer(session.hostTimer);
+            state.authed = true;
+            state.role = "host";
+            state.sessionId = session.id;
+            send(ws, {
+                t: "ready",
+                v: PROTOCOL_VERSION,
+                role: "host",
+                sessionId: session.id,
+                config: session.config,
+                joinCode: session.joinCode,
+                viewers: viewersPayload(session),
+                pointers: pointersPayload(session),
+                pointingCount: session.pointers.size,
+                hostConnected: true
+            });
+            broadcastState(session);
+            return;
+        }
+
+        if (role === "overlay") {
+            if (!safeHashEqual(tokenHash, session.overlayTokenHash)) {
+                closeSocket(ws, 4001, "bad_auth");
+                return;
+            }
+            session.overlaySockets.add(ws);
+            state.authed = true;
+            state.role = "overlay";
+            state.sessionId = session.id;
+            send(ws, {
+                t: "ready",
+                v: PROTOCOL_VERSION,
+                role: "overlay",
+                sessionId: session.id,
+                config: session.config,
+                viewers: viewersPayload(session),
+                pointers: pointersPayload(session)
+            });
+            return;
+        }
+
+        const viewerId = session.viewersByToken.get(tokenHash);
+        const viewer = viewerId ? session.viewers.get(viewerId) : undefined;
+        if (!viewer || !safeHashEqual(tokenHash, viewer.tokenHash)) {
+            closeSocket(ws, 4001, "bad_auth");
+            return;
+        }
+        if (viewer.socket && viewer.socket !== ws) {
+            closeSocket(viewer.socket, 4001, "replaced");
+        }
+        viewer.socket = ws;
+        viewer.connectedOnce = true;
+        viewer.disconnectTimer = clearTimer(viewer.disconnectTimer);
+        state.authed = true;
+        state.role = "viewer";
+        state.sessionId = session.id;
+        state.viewerId = viewer.id;
+
+        const others = viewersPayload(session).filter(v => v.id !== viewer.id);
+        send(ws, {
+            t: "ready",
+            v: PROTOCOL_VERSION,
+            role: "viewer",
+            sessionId: session.id,
+            config: session.config,
+            canPoint: canViewerPoint(session, viewer),
+            codeRequired: session.config.access === "code" && !viewer.codeVerified,
+            self: viewerPayload(viewer),
+            viewers: others,
+            pointers: pointersPayload(session)
+        });
+        broadcastPeers(session, JSON.stringify({ t: "join", viewer: viewerPayload(viewer) }), ws);
+    }
+
+    function handleMessage(ws: WebSocket, raw: RawData): void {
+        const state = sockets.get(ws);
+        if (!state) return;
+        const now = Date.now();
+        if (!takeToken(state.bucket, now)) {
+            closeSocket(ws, 4002, "rate_limited");
+            return;
+        }
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(raw.toString());
+        } catch {
+            return;
+        }
+        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return;
+        const msg = parsed as Record<string, unknown>;
+
+        if (!state.authed) {
+            if (msg.t === "auth") handleAuth(ws, state, msg);
+            return;
+        }
+        const session = state.sessionId ? sessions.get(state.sessionId) : undefined;
+        if (!session || session.ended) {
+            closeSocket(ws, 4004, "session_ended");
+            return;
+        }
+        if (state.role === "host" && session.hostSocket === ws) {
+            handleHostMessage(session, msg);
+        } else if (state.role === "viewer" && state.viewerId) {
+            const viewer = session.viewers.get(state.viewerId);
+            if (viewer && viewer.socket === ws) handleViewerMessage(session, viewer, state, msg);
+        }
+    }
+
+    function cleanupSocket(ws: WebSocket): void {
+        const state = sockets.get(ws);
+        if (!state) return;
+        sockets.delete(ws);
+        connectionCount = Math.max(0, connectionCount - 1);
+        const remaining = (openByIp.get(state.ip) ?? 1) - 1;
+        if (remaining <= 0) openByIp.delete(state.ip);
+        else openByIp.set(state.ip, remaining);
+        if (state.authTimer) clearTimeout(state.authTimer);
+
+        if (!state.authed || !state.sessionId || !state.role) return;
+        const session = sessions.get(state.sessionId);
+        if (!session || session.ended) return;
+        if (state.role === "host") detachHostSocket(session, ws);
+        else if (state.role === "overlay") session.overlaySockets.delete(ws);
+        else if (state.role === "viewer" && state.viewerId) {
+            const viewer = session.viewers.get(state.viewerId);
+            if (viewer) detachViewerSocket(session, viewer, ws);
+        }
+    }
+
+    wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
+        const ip = hostIpOf(req);
+        const state: SocketState = {
+            ip,
+            bucket: makeBucket(48, 36),
+            authTimer: null,
+            authed: false,
+            role: null,
+            sessionId: null,
+            viewerId: null,
+            alive: true
+        };
+        sockets.set(ws, state);
+        connectionCount++;
+        openByIp.set(ip, (openByIp.get(ip) ?? 0) + 1);
+
+        state.authTimer = setTimeout(() => {
+            if (!state.authed) closeSocket(ws, 4008, "auth_timeout");
+        }, opts.authTimeoutMs);
+        state.authTimer.unref?.();
+
+        ws.on("message", data => {
+            try {
+                handleMessage(ws, data);
+            } catch (error) {
+                opts.log(`message handler error: ${error instanceof Error ? error.message : "unknown"}`);
+            }
+        });
+        ws.on("pong", () => { state.alive = true; });
+        ws.on("close", () => cleanupSocket(ws));
+        ws.on("error", () => cleanupSocket(ws));
+    });
+
+    function readJson(req: IncomingMessage): Promise<{ ok: true; value: Record<string, unknown>; } | { ok: false; status: number; error: string; }> {
+        return new Promise(resolve => {
+            const chunks: Buffer[] = [];
+            let size = 0;
+            let done = false;
+            req.on("data", (chunk: Buffer) => {
+                if (done) return;
+                size += chunk.length;
+                if (size > LIMITS.bodyBytes) {
+                    done = true;
+                    resolve({ ok: false, status: 413, error: "body_too_large" });
+                    req.resume();
+                    return;
+                }
+                chunks.push(chunk);
+            });
+            req.on("end", () => {
+                if (done) return;
+                done = true;
+                try {
+                    const text = Buffer.concat(chunks).toString("utf8");
+                    const value = text ? JSON.parse(text) : {};
+                    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+                        resolve({ ok: false, status: 400, error: "invalid_body" });
+                    } else {
+                        resolve({ ok: true, value: value as Record<string, unknown> });
+                    }
+                } catch {
+                    resolve({ ok: false, status: 400, error: "invalid_json" });
+                }
+            });
+            req.on("error", () => {
+                if (done) return;
+                done = true;
+                resolve({ ok: false, status: 400, error: "request_error" });
+            });
+        });
+    }
+
+    function baseHeaders(res: ServerResponse): void {
+        res.setHeader("Access-Control-Allow-Origin", "*");
+        res.setHeader("Access-Control-Allow-Headers", "content-type");
+        res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+        res.setHeader("Cache-Control", "no-store");
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        res.setHeader("Referrer-Policy", "no-referrer");
+    }
+
+    function respond(res: ServerResponse, status: number, body?: Record<string, unknown>): void {
+        baseHeaders(res);
+        if (body === undefined) {
+            res.writeHead(status);
+            res.end();
+            return;
+        }
+        const payload = JSON.stringify(body);
+        res.writeHead(status, {
+            "Content-Type": "application/json; charset=utf-8",
+            "Content-Length": Buffer.byteLength(payload)
+        });
+        res.end(payload);
+    }
+
+    function createSession(req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>): void {
+        if (!httpLimiter.consume(`create:${hostIpOf(req)}`, 12, 0.2)) {
+            respond(res, 429, { error: "rate_limited" });
+            return;
+        }
+        if (!isValidDiscoveryKey(body.discoveryKey)) {
+            respond(res, 400, { error: "invalid_discovery_key" });
+            return;
+        }
+        const existingId = sessionsByDiscovery.get(body.discoveryKey);
+        if (existingId && sessions.has(existingId)) {
+            respond(res, 409, { error: "session_exists" });
+            return;
+        }
+        if (sessions.size >= opts.maxSessions) {
+            respond(res, 503, { error: "server_busy" });
+            return;
+        }
+        let config: SessionConfig = { ...DEFAULT_CONFIG };
+        if (body.config !== undefined) {
+            const next = normalizeConfigPatch(body.config, config);
+            if (!next) {
+                respond(res, 400, { error: "invalid_config" });
+                return;
+            }
+            config = next;
+        }
+
+        const id = randomBytes(12).toString("base64url");
+        const hostToken = randomBytes(32).toString("base64url");
+        const overlayToken = randomBytes(32).toString("base64url");
+        const now = Date.now();
+        const session: Session = {
+            id,
+            discoveryKey: body.discoveryKey,
+            hostTokenHash: sha256(hostToken),
+            overlayTokenHash: sha256(overlayToken),
+            joinCode: createJoinCode(max => randomInt(max)),
+            config,
+            createdAt: now,
+            hostSocket: null,
+            hostConnected: false,
+            hostTimer: null,
+            overlaySockets: new Set(),
+            viewers: new Map(),
+            viewersByToken: new Map(),
+            pointers: new Map(),
+            pointerSweepTimer: null,
+            maxAgeTimer: null,
+            codeFailures: new Map(),
+            ended: false
+        };
+        sessions.set(id, session);
+        sessionsByDiscovery.set(session.discoveryKey, id);
+        armHostExpiry(session);
+        session.maxAgeTimer = setTimeout(() => endSession(session, "max_age"), opts.sessionMaxAgeMs);
+        session.maxAgeTimer.unref?.();
+        opts.log("session created");
+
+        respond(res, 201, {
+            sessionId: id,
+            hostToken,
+            overlayToken,
+            joinCode: session.joinCode,
+            wsUrl: publicWsUrl(req),
+            config: session.config,
+            protocol: PROTOCOL_VERSION
+        });
+    }
+
+    function joinSession(req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>): void {
+        if (!httpLimiter.consume(`join:${hostIpOf(req)}`, 40, 0.75)) {
+            respond(res, 429, { error: "rate_limited" });
+            return;
+        }
+        if (!isValidDiscoveryKey(body.discoveryKey)) {
+            respond(res, 400, { error: "invalid_discovery_key" });
+            return;
+        }
+        const sessionId = sessionsByDiscovery.get(body.discoveryKey);
+        const session = sessionId ? sessions.get(sessionId) : undefined;
+        if (!session || session.ended || !session.hostConnected) {
+            respond(res, 404, { error: "session_not_found" });
+            return;
+        }
+        const now = Date.now();
+        const codeProvided = body.code !== undefined && body.code !== null && body.code !== "";
+        let codeVerified = false;
+        if (session.config.access === "code" && codeProvided) {
+            const ip = hostIpOf(req);
+            let failure = session.codeFailures.get(ip);
+            if (failure && now - failure.windowStart > LIMITS.failedCodeWindowMs) {
+                session.codeFailures.delete(ip);
+                failure = undefined;
+            }
+            if (failure && failure.attempts >= LIMITS.failedCodeLimit) {
+                respond(res, 429, {
+                    error: "too_many_attempts",
+                    retryAfterMs: Math.max(0, failure.windowStart + LIMITS.failedCodeWindowMs - now)
+                });
+                return;
+            }
+            const normalized = normalizeJoinCode(body.code);
+            if (!normalized || normalized !== session.joinCode) {
+                if (!failure) {
+                    failure = { attempts: 0, windowStart: now };
+                    session.codeFailures.set(ip, failure);
+                }
+                failure.attempts++;
+                respond(res, 403, { error: "invalid_code" });
+                return;
+            }
+            codeVerified = true;
+            session.codeFailures.delete(ip);
+        } else if (codeProvided) {
+            // Codes are only required in invite-code mode. A valid code sent early is remembered.
+            const normalized = normalizeJoinCode(body.code);
+            if (normalized && normalized === session.joinCode) codeVerified = true;
+        }
+        // Wrong codes and lockouts only affect coded attempts in invite-code mode.
+        // Code-less joins always proceed as read-only viewers.
+
+        const connectedCount = [...session.viewers.values()].filter(viewer => viewer.socket !== null).length;
+        if (connectedCount >= opts.maxViewersPerSession) {
+            respond(res, 429, { error: "session_full" });
+            return;
+        }
+        if (session.viewers.size >= opts.maxViewersPerSession) {
+            // Pending records that never opened a WebSocket must not hold session slots.
+            let stale: Viewer | undefined;
+            for (const candidate of session.viewers.values()) {
+                if (!candidate.socket && !candidate.connectedOnce) {
+                    stale = candidate;
+                    break;
+                }
+            }
+            if (!stale) {
+                respond(res, 429, { error: "session_full" });
+                return;
+            }
+            removeViewer(session, stale.id, false);
+        }
+
+        const viewerId = newViewerId(session);
+        const viewerToken = randomBytes(32).toString("base64url");
+        const tokenHash = sha256(viewerToken);
+        const viewer: Viewer = {
+            id: viewerId,
+            tokenHash,
+            name: sanitizeName(body.name),
+            color: pickColor(session),
+            codeVerified,
+            connectedOnce: false,
+            socket: null,
+            disconnectTimer: null,
+            pointer: null,
+            pingSeq: 0,
+            lastDenyAt: 0,
+            lastDenyReason: ""
+        };
+        session.viewers.set(viewerId, viewer);
+        session.viewersByToken.set(tokenHash, viewerId);
+        viewer.disconnectTimer = setTimeout(() => {
+            viewer.disconnectTimer = null;
+            removeViewer(session, viewerId, false);
+        }, opts.viewerGraceMs);
+        viewer.disconnectTimer.unref?.();
+
+        respond(res, 200, {
+            sessionId: session.id,
+            viewerToken,
+            wsUrl: publicWsUrl(req),
+            canPoint: canViewerPoint(session, viewer),
+            codeRequired: session.config.access === "code" && !viewer.codeVerified,
+            config: session.config
+        });
+    }
+
+    const server = createServer((req, res) => {
+        void handleHttp(req, res).catch(() => {
+            if (!res.headersSent) respond(res, 500, { error: "internal_error" });
+            else res.end();
+        });
+    });
+
+    async function handleHttp(req: IncomingMessage, res: ServerResponse): Promise<void> {
+        baseHeaders(res);
+        if (req.method === "OPTIONS") {
+            respond(res, 204);
+            return;
+        }
+        const url = new URL(req.url ?? "/", "http://localhost");
+        if (req.method === "GET" && url.pathname === "/health") {
+            respond(res, 200, {
+                status: "ok",
+                service: "lookhere-relay",
+                version: SERVICE_VERSION,
+                uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
+                sessions: sessions.size,
+                connections: connectionCount,
+                time: new Date().toISOString()
+            });
+            return;
+        }
+        if (req.method === "GET" && url.pathname === "/") {
+            respond(res, 200, {
+                name: "LookHere relay",
+                version: SERVICE_VERSION,
+                protocol: PROTOCOL_VERSION,
+                health: "/health",
+                websocket: WS_PATH
+            });
+            return;
+        }
+        if (req.method !== "POST") {
+            respond(res, 404, { error: "not_found" });
+            return;
+        }
+        if (url.pathname !== "/api/sessions" && url.pathname !== "/api/sessions/join") {
+            respond(res, 404, { error: "not_found" });
+            return;
+        }
+        const contentType = String(req.headers["content-type"] ?? "");
+        if (!contentType.toLowerCase().startsWith("application/json")) {
+            respond(res, 415, { error: "json_required" });
+            return;
+        }
+        if (!httpLimiter.consume(`http:${hostIpOf(req)}`, 80, 1.0)) {
+            respond(res, 429, { error: "rate_limited" });
+            return;
+        }
+        const parsed = await readJson(req);
+        if (!parsed.ok) {
+            respond(res, parsed.status, { error: parsed.error });
+            return;
+        }
+        if (url.pathname === "/api/sessions") createSession(req, res, parsed.value);
+        else joinSession(req, res, parsed.value);
+    }
+
+    server.on("upgrade", (req, socket: Duplex, head) => {
+        let url: URL;
+        try {
+            url = new URL(req.url ?? "/", "http://localhost");
+        } catch {
+            if (socket.writable) socket.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+            socket.destroy();
+            return;
+        }
+        if (url.pathname !== WS_PATH) {
+            socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
+            socket.destroy();
+            return;
+        }
+        const ip = hostIpOf(req);
+        if ((openByIp.get(ip) ?? 0) >= opts.maxConnectionsPerIp) {
+            socket.write("HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n");
+            socket.destroy();
+            return;
+        }
+        try {
+            wss.handleUpgrade(req, socket, head, ws => wss.emit("connection", ws, req));
+        } catch {
+            if (socket.writable) socket.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+            socket.destroy();
+        }
+    });
+
+    const maintenance = setInterval(() => {
+        const now = Date.now();
+        httpLimiter.prune(now);
+        for (const [ws, state] of sockets) {
+            if (!state.alive) {
+                ws.terminate();
+                continue;
+            }
+            state.alive = false;
+            try {
+                ws.ping();
+            } catch {
+                ws.terminate();
+            }
+        }
+        for (const session of [...sessions.values()]) {
+            if (session.ended) continue;
+            for (const [ip, failure] of session.codeFailures) {
+                if (now - failure.windowStart > LIMITS.failedCodeWindowMs) session.codeFailures.delete(ip);
+            }
+            if (now - session.createdAt > opts.sessionMaxAgeMs) endSession(session, "max_age");
+            else if (!session.hostConnected && !session.hostTimer) endSession(session, "host_timeout");
+        }
+    }, Math.max(50, opts.heartbeatMs));
+    maintenance.unref?.();
+
+    server.on("clientError", (_err, socket) => {
+        if (socket.writable) socket.end("HTTP/1.1 400 Bad Request\r\n\r\n");
+    });
+
+    return {
+        server,
+        wss,
+        listen(port: number, host = "127.0.0.1"): Promise<number> {
+            return new Promise((resolve, reject) => {
+                const onError = (err: Error) => reject(err);
+                server.once("error", onError);
+                server.listen(port, host, () => {
+                    server.off("error", onError);
+                    const address = server.address();
+                    resolve(typeof address === "object" && address ? address.port : port);
+                });
+            });
+        },
+        close(): Promise<void> {
+            if (closed) return Promise.resolve();
+            closed = true;
+            clearInterval(maintenance);
+            for (const session of [...sessions.values()]) endSession(session, "server_shutdown");
+            for (const ws of sockets.keys()) ws.terminate();
+            sockets.clear();
+            openByIp.clear();
+            httpLimiter.clear();
+            return new Promise(resolve => {
+                wss.close(() => {
+                    if (!server.listening) {
+                        resolve();
+                        return;
+                    }
+                    server.close(() => resolve());
+                });
+            });
+        },
+        sessionCount: () => sessions.size,
+        connectionCount: () => connectionCount
+    };
+}
