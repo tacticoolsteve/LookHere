@@ -76,6 +76,10 @@ try {
         await makeVideo(popup.document);
         window.postMessage({discordPopoutEvent:{type:"loaded"}},"*");
         await sleep(350);
+        window.requestAnimationFrame=()=>{throw Error("Main document should not drive the pop-out");};
+        store.updatePointer("a",.25,.25,Date.now());
+        await sleep(90);
+        check(popup.document.querySelector(".lh-pointer"),"pop-out render");
         move(popup,250,420);key(popup,true);
         await sleep(100);
         check(sent.at(-1)?.[0]===.25,"second document input");

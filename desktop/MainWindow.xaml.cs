@@ -17,6 +17,7 @@ public partial class MainWindow : Window
     readonly Forms.NotifyIcon tray = new() { Text = "LookHere", Icon = System.Drawing.SystemIcons.Application };
     readonly CancellationTokenSource lifetime = new();
     JsonObject options;
+    JsonObject savedOptions;
     Discord? discord;
     Release? latest;
     int page;
@@ -28,6 +29,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         prefs = Install.Load(prefsPath);
         options = Install.Options();
+        savedOptions = options.DeepClone().AsObject();
         Build.Text = "Launcher   v" + Install.VersionOf("launcher");
         Theme();
         tray.DoubleClick += (_, _) => Restore();
@@ -299,8 +301,13 @@ public partial class MainWindow : Window
             if (options["captureMode"]?.ToString() == "region" && string.IsNullOrEmpty(options["region"]?.ToString()))
                 throw new IOException("Select a region first.");
             using var batch = new FileBatch();
-            Install.SaveOptions(batch, options);
+            var changed = new JsonObject();
+            foreach (var (key, value) in options)
+                if (!JsonNode.DeepEquals(savedOptions[key], value)) changed[key] = value?.DeepClone();
+            Install.SaveOptions(batch, changed);
             batch.Commit();
+            options = Install.Options();
+            savedOptions = options.DeepClone().AsObject();
             Notice.Text = "Saved. Launch Discord to apply your settings.";
         }, true));
     }
@@ -408,6 +415,7 @@ public partial class MainWindow : Window
             await Task.Run(work);
             if (restart) { exit = true; Close(); return; }
             options = Install.Options();
+            savedOptions = options.DeepClone().AsObject();
             Notice.Text = success;
             ShowPage(page);
         }

@@ -104,6 +104,7 @@ export class DomOverlayEngine {
         for (const win of this.windows) {
             if (win.closed) continue;
             win.removeEventListener("focus", this.onFocus);
+            win.removeEventListener("pagehide", this.onFocus);
             win.removeEventListener("resize", this.onViewportChange);
             win.document?.removeEventListener("fullscreenchange", this.onViewportChange);
             win.document?.removeEventListener("scroll", this.onScroll, true);
@@ -122,6 +123,7 @@ export class DomOverlayEngine {
         for (const win of this.windows) {
             this.observer?.observe(win.document.body, { childList: true, subtree: true });
             win.addEventListener("focus", this.onFocus);
+            win.addEventListener("pagehide", this.onFocus);
             win.addEventListener("resize", this.onViewportChange, { passive: true });
             win.document.addEventListener("fullscreenchange", this.onViewportChange);
             win.document.addEventListener("scroll", this.onScroll, { capture: true, passive: true });
@@ -139,8 +141,6 @@ export class DomOverlayEngine {
         this.activeOwnerId = null;
         this.viewerUi = null;
         this.disposeLayer();
-        if (this.rafId !== null) cancelAnimationFrame(this.rafId);
-        if (this.geometryRafId !== null) cancelAnimationFrame(this.geometryRafId);
         if (this.refreshTimer !== null) clearTimeout(this.refreshTimer);
         this.rafId = null;
         this.geometryRafId = null;
@@ -296,7 +296,7 @@ export class DomOverlayEngine {
 
     private scheduleGeometry(): void {
         if (this.geometryRafId !== null || !this.layer) return;
-        this.geometryRafId = requestAnimationFrame(() => {
+        this.geometryRafId = (this.layer.video.ownerDocument.defaultView ?? window).requestAnimationFrame(() => {
             this.geometryRafId = null;
             if (!this.layer) return;
             this.updateGeometry();
@@ -393,6 +393,12 @@ export class DomOverlayEngine {
     private disposeLayer(): void {
         const layer = this.layer;
         if (!layer) return;
+        const win = layer.video.ownerDocument.defaultView;
+        if (win && !win.closed) {
+            if (this.rafId !== null) win.cancelAnimationFrame(this.rafId);
+            if (this.geometryRafId !== null) win.cancelAnimationFrame(this.geometryRafId);
+        }
+        this.rafId = this.geometryRafId = null;
         this.layer = null;
         this.actions?.inputWindow(window);
         layer.resizeObserver.disconnect();
@@ -610,7 +616,7 @@ export class DomOverlayEngine {
 
     private wake(): void {
         if (this.rafId !== null || !this.started || !this.layer) return;
-        this.rafId = requestAnimationFrame(() => this.tick());
+        this.rafId = (this.layer.video.ownerDocument.defaultView ?? window).requestAnimationFrame(() => this.tick());
     }
 
     private tick(): void {

@@ -131,7 +131,7 @@ export class PointerInputController {
                 this.hideShownPointer();
             }
         }
-        if (!state.canPoint) {
+        if (!state.canPoint || state.status === "reconnecting") {
             this.hideShownPointer();
             return;
         }
@@ -178,12 +178,12 @@ export class PointerInputController {
 
     private startHeartbeat(): void {
         this.stopHeartbeat();
-        this.heartbeatTimer = window.setInterval(() => this.heartbeat(), HEARTBEAT_MS);
+        this.heartbeatTimer = this.win.setInterval(() => this.heartbeat(), HEARTBEAT_MS);
     }
 
     private stopHeartbeat(): void {
         if (this.heartbeatTimer !== null) {
-            clearInterval(this.heartbeatTimer);
+            this.win.clearInterval(this.heartbeatTimer);
             this.heartbeatTimer = null;
         }
     }
@@ -204,6 +204,9 @@ export class PointerInputController {
             this.hideShownPointer();
             return;
         }
+        // A window may have resized under a stationary mouse.
+        if (this.shown && this.lastSentPos && (this.lastSentPos.x !== roundCoordinate(pos.x)
+            || this.lastSentPos.y !== roundCoordinate(pos.y))) this.queueFromLastPos();
         // Do not resend a stationary position. The relay hides pointers that stop moving
         // after the pointer timeout; the next real mouse move sends a fresh frame.
     }
@@ -240,12 +243,12 @@ export class PointerInputController {
         if (this.lastClientPos) {
             overlayEngine.setSelfPointer(this.lastClientPos.x, this.lastClientPos.y, true);
         }
-        if (this.ringTimer !== null) clearTimeout(this.ringTimer);
+        if (this.ringTimer !== null) this.win.clearTimeout(this.ringTimer);
         const timeout = Number(this.viewerState?.config.cursorTimeoutMs);
         const hideAfter = (Number.isFinite(timeout) ? Math.max(1000, Math.min(10000, timeout)) : 2500) + 250;
         // The relay hides a pointer that stops moving after cursorTimeoutMs. Hide the ring at the
         // same time so it never shows "pointing" while other people see no pointer.
-        this.ringTimer = window.setTimeout(() => {
+        this.ringTimer = this.win.setTimeout(() => {
             this.ringTimer = null;
             overlayEngine.setSelfPointer(0, 0, false);
         }, hideAfter);
@@ -275,7 +278,7 @@ export class PointerInputController {
     private scheduleSend(): void {
         if (this.sendTimer !== null) return;
         const wait = Math.max(0, SEND_INTERVAL_MS - (performance.now() - this.lastSentAt));
-        this.sendTimer = window.setTimeout(() => {
+        this.sendTimer = this.win.setTimeout(() => {
             this.sendTimer = null;
             this.flushSend(false);
             if (this.pendingPos) this.scheduleSend();
@@ -284,11 +287,11 @@ export class PointerInputController {
 
     private hideShownPointer(): void {
         if (this.sendTimer !== null) {
-            clearTimeout(this.sendTimer);
+            this.win.clearTimeout(this.sendTimer);
             this.sendTimer = null;
         }
         if (this.ringTimer !== null) {
-            clearTimeout(this.ringTimer);
+            this.win.clearTimeout(this.ringTimer);
             this.ringTimer = null;
         }
         this.pendingPos = null;
