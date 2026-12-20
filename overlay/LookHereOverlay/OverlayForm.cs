@@ -16,20 +16,11 @@ namespace LookHereOverlay;
 /// </summary>
 internal sealed class OverlayForm : Form
 {
-    private const int PingDurationMs = 900;
     private const double PointerInterpolationMs = 25.0;
     private const double MotionEpsilon = 0.0004;
 
-    private static readonly float[] CursorPath =
-    {
-        5.2f, 2.4f,
-        19.1f, 12.7f,
-        12.5f, 13.9f,
-        15.8f, 20.4f,
-        13.1f, 21.7f,
-        9.9f, 15.2f,
-        5.2f, 19.2f
-    };
+    /// <summary>Reads stdin to detect a closed parent. The multi-layer launcher disables this and watches once itself.</summary>
+    internal bool WatchStdin = true;
 
     private readonly StartupPayload _payload;
     private readonly CancellationTokenSource _cts = new();
@@ -114,9 +105,22 @@ internal sealed class OverlayForm : Form
         _started = true;
 
         Draw();
-        StartStdinWatcher();
-        _ = Task.Run(() => RunSocketLoopAsync(_cts.Token));
-        Log($"Overlay started (monitor {_payload.Monitor}, pid {( _payload.Pid?.ToString() ?? "none")}).");
+        if (WatchStdin) StartStdinWatcher();
+        if (_payload.HasHost)
+        {
+            _ = Task.Run(() => RunSocketLoopAsync(_cts.Token));
+            Log($"Overlay started (monitor {_payload.Monitor}, pid {( _payload.Pid?.ToString() ?? "none")}).");
+        }
+    }
+
+    /// <summary>The hosted session ended on the relay. Keep running only if a viewer layer is also active.</summary>
+    private void OnHostSessionEnded()
+    {
+        _pointers.Clear();
+        _pings.Clear();
+        _animTimer.Stop();
+        RedrawStatic();
+        if (_payload.Viewer == null) RequestExit();
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
@@ -277,7 +281,7 @@ internal sealed class OverlayForm : Form
 
         for (int i = _pings.Count - 1; i >= 0; i--)
         {
-            if (now - _pings[i].StartMs >= PingDurationMs) _pings.RemoveAt(i);
+            if (now - _pings[i].StartMs >= Glyphs.PingDurationMs) _pings.RemoveAt(i);
             else active = true;
         }
 
@@ -293,6 +297,7 @@ internal sealed class OverlayForm : Form
 
     private async Task RunSocketLoopAsync(CancellationToken ct)
     {
+        if (!_payload.HasHost) return;
         var uri = new Uri(_payload.WsUrl);
         int attempt = 0;
 
@@ -342,7 +347,7 @@ internal sealed class OverlayForm : Form
                         {
                             // Bad/replaced overlay token or ended session: the host will launch a fresh overlay.
                             exitAfterClose = true;
-                            PostToUi(RequestExit);
+                            PostToUi(OnHostSessionEnded);
                         }
                         break;
                     }
@@ -503,10 +508,11 @@ internal sealed class OverlayForm : Form
                     RedrawStatic();
                     break;
                 case "end":
-                    RequestExit();
+                    OnHostSessionEnded();
                     break;
                 case "state":
                 case "count":
+                case "meta":
                 default:
                     break;
             }
@@ -541,7 +547,7 @@ internal sealed class OverlayForm : Form
                 if (string.IsNullOrEmpty(id)) continue;
                 if (!ReadNormalized(pointerEl, "x", out double x) || !ReadNormalized(pointerEl, "y", out double y)) continue;
                 if (!_viewers.ContainsKey(id)) _viewers[id] = new ViewerInfo { Id = id };
-                _pointers[id] = new PointerState { X = x, Y = y, TargetX = x, TargetY = y };
+                _pointers[id] = new PointerState { X = x, Y = y, TargetX = x, TargetY = y, ViewerLayer = false };
             }
         }
 
@@ -562,11 +568,11 @@ internal sealed class OverlayForm : Form
         }
         else
         {
-            pointer = new PointerState { X = x, Y = y, TargetX = x, TargetY = y };
-            _pointers[id] = pointer;
-            if (!_viewers.ContainsKey(id)) _viewers[id] = new ViewerInfo { Id = id };
-        }
-        EnsureAnimation();
+                            pointer = new PointerState { X = x, Y = y, TargetX = x, TargetY = y, ViewerLayer = false };
+                _pointers[id] = pointer;
+                if (!_viewers.ContainsKey(id)) _viewers[id] = new ViewerInfo { Id = id };
+            }
+            EnsureAnimation();
     }
 
     private void HandlePing(JsonElement root)
@@ -577,7 +583,7 @@ internal sealed class OverlayForm : Form
 
         var color = _viewers.TryGetValue(id, out var viewer) ? viewer.Color : ColorUtil.Blurple;
         if (_pings.Count >= 48) _pings.RemoveAt(0);
-        _pings.Add(new PingState { X = x, Y = y, Color = color, StartMs = _clock.ElapsedMilliseconds });
+        _pings.Add(new PingState { X = x, Y = y, Color = color, StartMs = _clock.ElapsedMilliseconds, ViewerLayer = false });
         EnsureAnimation();
     }
 
@@ -669,44 +675,20 @@ internal sealed class OverlayForm : Form
         }
     }
 
-    private float ScaleForHeight(int height)
-    {
-        return _payload.Scale * Math.Clamp(height / 1080f, 0.8f, 3f);
-    }
+    private float ScaleForHeight(int height) => Glyphs.ScaleFor(_payload.Scale, height);
 
     private void DrawPings(Graphics graphics, long now)
     {
         if (_pings.Count == 0) return;
-        float width = _bounds.Width;
-        float height = _bounds.Height;
         float scale = ScaleForHeight(_bounds.Height);
-
         foreach (var ping in _pings)
         {
+            if (ping.ViewerLayer) continue;
             long age = now - ping.StartMs;
-            if (age < 0 || age >= PingDurationMs) continue;
-            double t = (double)age / PingDurationMs;
+            if (age < 0 || age >= Glyphs.PingDurationMs) continue;
             float cx = CaptureArea.Pixel(ping.X, _bounds.Width);
             float cy = CaptureArea.Pixel(ping.Y, _bounds.Height);
-            float startRadius = 6f * scale;
-            float endRadius = 38f * scale;
-            float radius = startRadius + (endRadius - startRadius) * (float)Math.Pow(t, 0.55);
-            int alpha = (int)(235 * Math.Pow(1 - t, 1.2));
-            if (alpha <= 0) continue;
-
-            using var ringPen = new Pen(Color.FromArgb(Math.Min(255, alpha), ping.Color), Math.Max(1.5f, 2.6f * scale))
-            {
-                LineJoin = LineJoin.Round
-            };
-            graphics.DrawEllipse(ringPen, cx - radius, cy - radius, radius * 2f, radius * 2f);
-
-            if (t < 0.35)
-            {
-                int dotAlpha = (int)(255 * (1 - t / 0.35));
-                float dotRadius = 3.2f * scale;
-                using var dotBrush = new SolidBrush(Color.FromArgb(Math.Clamp(dotAlpha, 0, 255), ping.Color));
-                graphics.FillEllipse(dotBrush, cx - dotRadius, cy - dotRadius, dotRadius * 2f, dotRadius * 2f);
-            }
+            Glyphs.DrawPing(graphics, cx, cy, age, ping.Color, scale);
         }
     }
 
@@ -716,112 +698,16 @@ internal sealed class OverlayForm : Form
         float width = _bounds.Width;
         float height = _bounds.Height;
         float scale = ScaleForHeight(_bounds.Height);
-        float unit = (22f * scale) / 24f;
-
-        using var font = new Font("Segoe UI", 12f * scale, FontStyle.Bold, GraphicsUnit.Pixel);
-        using var labelFormat = new StringFormat(StringFormatFlags.NoWrap)
-        {
-            Trimming = StringTrimming.EllipsisCharacter,
-            Alignment = StringAlignment.Near,
-            LineAlignment = StringAlignment.Center
-        };
-
         foreach (var pair in _pointers)
         {
             var pointer = pair.Value;
+            if (pointer.ViewerLayer) continue;
             _viewers.TryGetValue(pair.Key, out var viewer);
             var color = viewer?.Color ?? ColorUtil.Blurple;
             string name = viewer?.Name ?? "Viewer";
-
             float px = CaptureArea.Pixel(pointer.X, _bounds.Width);
             float py = CaptureArea.Pixel(pointer.Y, _bounds.Height);
-
-            var points = new PointF[CursorPath.Length / 2];
-            for (int i = 0; i < points.Length; i++)
-            {
-                points[i] = new PointF(
-                    (CursorPath[i * 2] - 5.2f) * unit,
-                    (CursorPath[i * 2 + 1] - 2.4f) * unit
-                );
-            }
-
-            using var cursorPath = new GraphicsPath();
-            if (_payload.Dot) cursorPath.AddEllipse(-6 * unit, -6 * unit, 12 * unit, 12 * unit);
-            else
-            {
-                // Flip inward at the edge without shifting the hotspot.
-                for (int i = 0; i < points.Length; i++)
-                {
-                    if (px + 16 * unit >= width) points[i].X *= -1;
-                    if (py + 23 * unit >= height) points[i].Y *= -1;
-                }
-                cursorPath.AddPolygon(points);
-            }
-
-            // Soft drop shadow.
-            using (var shadowMatrix = new Matrix())
-            {
-                shadowMatrix.Translate(px + 1.3f * unit, py + 2.1f * unit);
-                using var shadowPath = (GraphicsPath)cursorPath.Clone();
-                shadowPath.Transform(shadowMatrix);
-                using var shadowBrush = new SolidBrush(Color.FromArgb(95, 0, 0, 0));
-                graphics.FillPath(shadowBrush, shadowPath);
-            }
-
-            using (var matrix = new Matrix())
-            {
-                matrix.Translate(px, py);
-                using var placedPath = (GraphicsPath)cursorPath.Clone();
-                placedPath.Transform(matrix);
-                using var fillBrush = new SolidBrush(color);
-                graphics.FillPath(fillBrush, placedPath);
-                using var outlinePen = new Pen(Color.FromArgb(245, 255, 255, 255), Math.Max(1f, 1.35f * unit))
-                {
-                    LineJoin = LineJoin.Round
-                };
-                graphics.DrawPath(outlinePen, placedPath);
-            }
-
-            if (!_payload.ShowNames) continue;
-            // Name pill next to the cursor, kept inside the overlay rectangle.
-            float padX = 6f * scale;
-            float padY = 2.5f * scale;
-            float maxTextWidth = 210f * scale;
-            var measured = graphics.MeasureString(name, font, (int)Math.Ceiling(maxTextWidth), labelFormat);
-            float textWidth = Math.Min(measured.Width, maxTextWidth);
-            float pillWidth = textWidth + padX * 2f;
-            float pillHeight = measured.Height + padY * 2f;
-            float labelX = px + 13f * scale;
-            float labelY = py + 13f * scale;
-
-            if (labelX + pillWidth > width) labelX = Math.Max(0, px - pillWidth - 4f * scale);
-            if (labelY + pillHeight > height) labelY = Math.Max(0, py - pillHeight - 4f * scale);
-            labelX = Math.Clamp(labelX, 0, Math.Max(0, width - pillWidth));
-            labelY = Math.Clamp(labelY, 0, Math.Max(0, height - pillHeight));
-
-            using var pill = RoundedRect(labelX, labelY, pillWidth, pillHeight, 7f * scale);
-            using (var pillBrush = new SolidBrush(color))
-            {
-                graphics.FillPath(pillBrush, pill);
-            }
-            using (var textBrush = new SolidBrush(ColorUtil.ContrastText(color)))
-            {
-                var textRect = new RectangleF(labelX + padX, labelY + padY, pillWidth - padX * 2f, pillHeight - padY * 2f);
-                graphics.DrawString(name, font, textBrush, textRect, labelFormat);
-            }
+            Glyphs.DrawPointer(graphics, px, py, color, name, _payload.ShowNames, _payload.Dot, scale, width, height);
         }
-    }
-
-    private static GraphicsPath RoundedRect(float x, float y, float width, float height, float radius)
-    {
-        var path = new GraphicsPath();
-        float r = Math.Min(radius, Math.Min(width, height) / 2f);
-        float d = r * 2f;
-        path.AddArc(x, y, d, d, 180, 90);
-        path.AddArc(x + width - d, y, d, d, 270, 90);
-        path.AddArc(x + width - d, y + height - d, d, d, 0, 90);
-        path.AddArc(x, y + height - d, d, d, 90, 90);
-        path.CloseFigure();
-        return path;
     }
 }

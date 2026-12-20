@@ -378,6 +378,12 @@ static class Install
             batch.Remember(file);
             File.Delete(file);
         }
+        if (removeStartup)
+        {
+            // A full uninstall also removes the stored Discord sign-in token.
+            var token = Path.Combine(Root, "discord.dat");
+            if (File.Exists(token)) { batch.Remember(token); File.Delete(token); }
+        }
         batch.Commit();
         if (removeStartup)
         {

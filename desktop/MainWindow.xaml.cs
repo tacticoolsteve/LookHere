@@ -10,8 +10,9 @@ namespace LookHere;
 
 public partial class MainWindow : Window
 {
-    readonly string[] pages = ["Home", "Plugin", "Overlay", "Updates", "Settings"];
-    readonly string[] icons = ["\uE80F", "\uE74C", "\uE7F4", "\uE895", "\uE713"];
+    readonly string[] pages = ["Home", "Standalone", "Plugin", "Overlay", "Updates", "Settings"];
+    readonly string[] icons = ["\uE80F", "\uE72D", "\uE74C", "\uE7F4", "\uE895", "\uE713"];
+    readonly StandaloneManager manager;
     readonly string prefsPath = Path.Combine(Install.Root, "launcher.json");
     readonly JsonObject prefs;
     readonly Forms.NotifyIcon tray = new() { Text = "LookHere", Icon = System.Drawing.SystemIcons.Application };
@@ -30,6 +31,8 @@ public partial class MainWindow : Window
         prefs = Install.Load(prefsPath);
         options = Install.Options();
         savedOptions = options.DeepClone().AsObject();
+        manager = new StandaloneManager(prefs, SavePrefs);
+        manager.Changed += OnManagerChanged;
         Build.Text = "Launcher   v" + Install.VersionOf("launcher");
         Theme();
         tray.DoubleClick += (_, _) => Restore();
@@ -40,13 +43,25 @@ public partial class MainWindow : Window
         {
             if (busy && !exit) { e.Cancel = true; return; }
             if (!exit && Flag("tray")) { e.Cancel = true; Hide(); return; }
+            manager.Changed -= OnManagerChanged;
             lifetime.Cancel();
+            manager.Dispose();
             tray.Dispose();
         };
         ShowPage(0);
     }
 
-    bool Flag(string key) => prefs[key]?.GetValue<bool>() ?? false;
+    void SavePrefs()
+    {
+        using var batch = new FileBatch();
+        lock (prefs) batch.Text(prefsPath, prefs.ToJsonString());
+        batch.Commit();
+    }
+
+    bool Flag(string key)
+    {
+        lock (prefs) return prefs[key]?.GetValue<bool>() ?? false;
+    }
     void Theme()
     {
         string[] keys = ["bg", "side", "fg", "dim", "card", "soft", "live"];
@@ -59,11 +74,24 @@ public partial class MainWindow : Window
     void Preference(string key, bool value)
     {
         if (key == "startup") Install.Startup(value);
-        prefs[key] = value;
-        using var batch = new FileBatch();
-        batch.Text(prefsPath, prefs.ToJsonString());
-        batch.Commit();
+        lock (prefs) prefs[key] = value;
+        SavePrefs();
         Theme();
+    }
+
+    void OnManagerChanged()
+    {
+        if (preview) return;
+        try
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (preview || busy || !IsLoaded) return;
+                if (page == 1) ApplyStandalone(manager.Snapshot);
+                else if (page == 0) ShowPage(0);
+            }));
+        }
+        catch (InvalidOperationException) { }
     }
 
     static SolidColorBrush BrushOf(string value) => new((Color)ColorConverter.ConvertFromString(value));
@@ -179,10 +207,11 @@ public partial class MainWindow : Window
         switch (page)
         {
             case 0: Home(); break;
-            case 1: Plugin(); break;
-            case 2: Overlay(); break;
-            case 3: UpdatePage(); break;
-            case 4: Settings(); break;
+            case 1: BuildStandalone(); break;
+            case 2: Plugin(); break;
+            case 3: Overlay(); break;
+            case 4: UpdatePage(); break;
+            case 5: Settings(); break;
         }
         if (!preview && SystemParameters.ClientAreaAnimation)
             Body.BeginAnimation(OpacityProperty, new DoubleAnimation(.35, 1, TimeSpan.FromMilliseconds(150)));
@@ -190,6 +219,8 @@ public partial class MainWindow : Window
 
     bool Ready => Install.VersionOf("plugin") is string installed && Version.TryParse(installed, out var pluginVersion) && pluginVersion >= new Version(0, 2, 0) && discord?.Managed == true && File.Exists(Install.Patcher) && (options["enabled"]?.GetValue<bool>() ?? false);
     string Installed(string key) => Install.VersionOf(key) is string v ? "v" + v : "Not installed";
+    bool OverlayInstalled => Install.VersionOf("overlay") != null;
+    bool ReadyToPoint => OverlayInstalled && (manager.Snapshot.SignedIn || Ready || manager.Snapshot.OverlayRunning);
     void Home()
     {
         var hero = new Grid { Height = 184, ClipToBounds = true };
@@ -217,19 +248,25 @@ public partial class MainWindow : Window
         });
         hero.Children.Add(art);
         var intro = new StackPanel { Margin = new Thickness(25, 23, 0, 0) };
-        intro.Children.Add(new TextBlock { Text = Ready ? "Ready to point" : "Set up LookHere", FontSize = 25, FontWeight = FontWeights.Bold, Foreground = Brushes.White });
-        intro.Children.Add(new TextBlock { Text = Ready ? "Watch a stream and hold your pointer key." : "Add shared pointers to Discord streams.", Foreground = BrushOf("#E0DEFF"), Margin = new Thickness(0, 5, 0, 20) });
-        var go = ActionButton(Ready ? "Launch Discord   ↗" : "Get started   →", () => { if (Ready) discord!.Launch(); else ShowPage(1); });
+        intro.Children.Add(new TextBlock { Text = ReadyToPoint ? "Ready to point" : "Set up LookHere", FontSize = 25, FontWeight = FontWeights.Bold, Foreground = Brushes.White });
+        intro.Children.Add(new TextBlock { Text = ReadyToPoint ? "Watch a stream and hold your pointer key." : "Add shared pointers to Discord streams.", Foreground = BrushOf("#E0DEFF"), Margin = new Thickness(0, 5, 0, 20) });
+        var go = ActionButton(ReadyToPoint ? "Launch Discord   ↗" : "Get started   →", () => { if (ReadyToPoint) Launch(); else ShowPage(1); });
         go.Background = Brushes.White; go.Foreground = BrushOf("#382B80"); go.HorizontalAlignment = HorizontalAlignment.Left;
         intro.Children.Add(go);
         hero.Children.Add(intro);
         var box = Card();
         Row(box, "Discord", discord == null ? "Desktop app not detected" : discord.Name + "  " + discord.Version,
             ActionButton(discord == null ? "Get Discord" : "Launch", Launch));
-        Row(box, "LookHere plugin", Installed("plugin") + "   ·   Vencord " + Install.VencordVersion(discord),
-            ActionButton("Manage", () => ShowPage(1)));
+        var snap = manager.Snapshot;
+        string standaloneDetail = snap.SignedIn ? "Signed in as " + snap.AccountName
+            : snap.OverlayRunning ? "Overlay running"
+            : !OverlayInstalled ? "Desktop overlay not installed yet"
+            : "Works without Vencord";
+        Row(box, "Standalone", standaloneDetail, ActionButton("Open", () => ShowPage(1), true));
         Row(box, "Desktop overlay", Installed("overlay") + "   ·   " + (Enabled ? "Automatic" : "Manual"),
-            ActionButton("Configure", () => ShowPage(2)));
+            ActionButton("Configure", () => ShowPage(3)));
+        Row(box, "LookHere plugin (optional)", Installed("plugin") + "   ·   Vencord " + Install.VencordVersion(discord),
+            ActionButton("Manage", () => ShowPage(2)));
         Body.Children.Add(Label("Hold " + Binding + " to point. Left-click to ping and release the key to hide.", 14, "dim"));
     }
 
@@ -247,6 +284,7 @@ public partial class MainWindow : Window
         Row(box, discord?.Name ?? "Discord missing", discord?.Version ?? "Install the Windows desktop app first.", ActionButton(discord == null ? "Download" : "Launch", Launch));
         Row(box, "Vencord", Install.VencordVersion(discord), Label(discord?.Managed == true ? "LookHere build" : "Setup required", 14, "dim"));
         Row(box, "LookHere", Installed("plugin"), ActionButton(Ready ? "Repair" : "Install and enable", Setup, true));
+        box.Children.Add(Label("Optional: the Standalone tab works without Vencord. The plugin adds an in-Discord menu and needs Vencord.", 13, "dim"));
         box = Card();
         box.Children.Add(Label("Before installing", 16, "fg", true));
         box.Children.Add(Label("Setup uses Vencord’s installer to connect Discord to a custom build with LookHere. LookHere closes Discord to apply changes and starts it again when done. Existing settings and themes stay in place. Third-party client modifications may violate Discord’s terms.", 14, "dim"));
@@ -283,11 +321,11 @@ public partial class MainWindow : Window
         var modes = new[] { "auto", "monitor", "region" };
         var mode = options["captureMode"]?.ToString() ?? "auto";
         Row(box, "Capture area", "Auto follows the shared window or display.",
-            Choice(["Automatic", "Monitor", "Custom region"], Array.IndexOf(modes, mode), i => { options["captureMode"] = modes[i]; ShowPage(2); }));
+            Choice(["Automatic", "Monitor", "Custom region"], Array.IndexOf(modes, mode), i => { options["captureMode"] = modes[i]; ShowPage(3); }));
         var screens = Forms.Screen.AllScreens.OrderByDescending(s => s.Primary).ThenBy(s => s.Bounds.X).ThenBy(s => s.Bounds.Y).ToArray();
         int monitor = Math.Clamp(options["overlayMonitor"]?.GetValue<int>() ?? 1, 1, screens.Length);
         Row(box, "Monitor", "Also used if Discord omits the display ID.",
-            Choice(screens.Select((s, i) => $"{i + 1}    {s.Bounds.Width} × {s.Bounds.Height}").ToArray(), monitor - 1, i => { options["overlayMonitor"] = i + 1; ShowPage(2); }));
+            Choice(screens.Select((s, i) => $"{i + 1}    {s.Bounds.Width} × {s.Bounds.Height}").ToArray(), monitor - 1, i => { options["overlayMonitor"] = i + 1; ShowPage(3); }));
         if (mode == "region")
         {
             Row(box, "Custom region", options["region"]?.ToString() ?? "Drag across the capture area.",
@@ -295,22 +333,22 @@ public partial class MainWindow : Window
                 {
                     var rect = RegionPicker.Pick(screens[monitor - 1].Bounds);
                     if (rect != null) options["region"] = rect;
-                    ShowPage(2);
+                    ShowPage(3);
                 }));
         }
         box = Card();
         string[] keys = ["ShiftLeft", "ShiftRight", "Backquote", "ControlLeft", "AltLeft", "Space", "KeyP", "KeyQ", "KeyX"];
         var hotkey = options["holdHotkey"]?.ToString() ?? "ShiftLeft";
         if (!keys.Contains(hotkey)) keys = [hotkey, .. keys];
-        Row(box, "Hold to point", "Record other combinations in Vencord.",
+        Row(box, "Hold to point", "Used by the standalone overlay too.",
             Choice(keys.Select(k => k.Replace("ShiftLeft", "Left Shift").Replace("ShiftRight", "Right Shift")).ToArray(), Array.IndexOf(keys, hotkey), i => options["holdHotkey"] = keys[i]));
         double[] scales = [.75, 1, 1.25, 1.5, 2];
         Row(box, "Pointer size", "", Choice(["75%", "100%", "125%", "150%", "200%"], Array.IndexOf(scales, options["scale"]?.GetValue<double>() ?? 1), i => options["scale"] = scales[i]));
         Toggle(box, "Show viewer names", options["showNames"]?.GetValue<bool>() ?? true, b => options["showNames"] = b);
         Toggle(box, "Use dots instead of arrows", options["dot"]?.GetValue<bool>() ?? false, b => options["dot"] = b);
-        Row(Body, "Save with Discord closed", "Settings apply at the next Discord launch.", ActionButton("Save changes", () =>
+        Row(Body, Ready ? "Save with Discord closed" : "Save changes", Ready ? "Settings apply at the next Discord launch." : "Standalone pointers use the new settings right away.", ActionButton("Save changes", () =>
         {
-            Install.RequireClosed();
+            if (Ready) Install.RequireClosed();
             if (options["captureMode"]?.ToString() == "region" && string.IsNullOrEmpty(options["region"]?.ToString()))
                 throw new IOException("Select a region first.");
             using var batch = new FileBatch();
@@ -321,7 +359,8 @@ public partial class MainWindow : Window
             batch.Commit();
             options = Install.Options();
             savedOptions = options.DeepClone().AsObject();
-            Notice.Text = "Saved. Launch Discord to apply your settings.";
+            manager.Refresh();
+            Notice.Text = Ready ? "Saved. Launch Discord to apply your settings." : "Saved. Shared pointers use the new settings now.";
         }, true));
     }
 
@@ -345,7 +384,7 @@ public partial class MainWindow : Window
     void Settings()
     {
         var box = Card();
-        Toggle(box, "Use the light theme", Flag("light"), b => { Preference("light", b); ShowPage(4); });
+        Toggle(box, "Use the light theme", Flag("light"), b => { Preference("light", b); ShowPage(5); });
         Toggle(box, "Start LookHere with Windows", Flag("startup"), b => Preference("startup", b));
         Toggle(box, "Keep LookHere in the system tray when closed", Flag("tray"), b => Preference("tray", b));
         box = Card();
@@ -366,6 +405,7 @@ public partial class MainWindow : Window
         if (args.Contains("--startup") && Flag("tray")) Hide();
         if (args.Contains("--rollback")) Notice.Text = "Launcher update failed. Restored the previous build.";
         if (!args.Contains("--updated")) try { File.Delete(Path.Combine(Install.App, "LookHereUpdater.exe")); } catch (IOException) { }
+        manager.Start();
         Health();
         Check(!args.Contains("--rollback"));
     }
@@ -414,7 +454,7 @@ public partial class MainWindow : Window
             }
         }
         catch (Exception ex) { checkResult = "No compatible manifest found. Try again later."; Install.Log(ex.Message); }
-        finally { checking = false; if (page == 3) ShowPage(3); }
+        finally { checking = false; if (page == 4) ShowPage(4); }
     }
 
     void Report(double n) => Dispatcher.InvokeAsync(() => Progress.Value = n);
@@ -436,6 +476,8 @@ public partial class MainWindow : Window
         Progress.Visibility = Visibility.Visible;
         Progress.Value = 0;
         Notice.Text = "Preparing files…";
+        // Stop standalone host/viewer and the overlay child before files or Discord change.
+        manager.Suspend();
         try
         {
             var success = await Task.Run(work);
@@ -446,7 +488,11 @@ public partial class MainWindow : Window
             ShowPage(page);
         }
         catch (Exception ex) { Error(ex); }
-        finally { busy = false; Body.IsEnabled = Nav.IsEnabled = true; Progress.Visibility = Visibility.Collapsed; }
+        finally
+        {
+            busy = false; Body.IsEnabled = Nav.IsEnabled = true; Progress.Visibility = Visibility.Collapsed;
+            if (!exit) { manager.Resume(); if (page == 1) ApplyStandalone(manager.Snapshot); }
+        }
     }
 
     internal void Restore() { Show(); WindowState = WindowState.Normal; Activate(); }

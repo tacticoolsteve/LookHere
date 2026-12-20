@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 
+import type { DiscordDirectory } from "./discord.js";
 import {
     clamp01,
     createJoinCode,
@@ -33,6 +34,8 @@ export interface LookHereServerOptions {
     maxConnectionsPerIp?: number;
     trustProxy?: boolean;
     log?: (line: string) => void;
+    /** Optional Discord bot + OAuth integration. Missing means manual lobby codes only. */
+    discord?: DiscordDirectory;
 }
 
 export interface LookHereServer {
@@ -83,6 +86,8 @@ interface Session {
     hostConnected: boolean;
     hostTimer: NodeJS.Timeout | null;
     overlaySockets: Set<WebSocket>;
+    /** Aspect ratio (width / height) of the shared capture area, reported by the host. */
+    aspect: number | null;
     viewers: Map<string, Viewer>;
     viewersByToken: Map<string, string>;
     pointers: Map<string, { x: number; y: number; lastSeen: number; }>;
@@ -170,7 +175,8 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         maxViewersPerSession: options.maxViewersPerSession ?? LIMITS.maxViewersPerSession,
         maxConnectionsPerIp: options.maxConnectionsPerIp ?? LIMITS.maxConnectionsPerIp,
         trustProxy: options.trustProxy ?? process.env.TRUST_PROXY === "1",
-        log: options.log ?? (() => { })
+        log: options.log ?? (() => { }),
+        discord: options.discord
     };
 
     const sessions = new Map<string, Session>();
@@ -500,6 +506,21 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
                 endSession(session, "host_ended");
                 return;
             }
+            case "meta": {
+                // Optional drawing metadata. Older relays ignore it; newer ones share the stream aspect
+                // with viewers and overlays so letterboxed videos map pointers correctly.
+                const raw = msg.aspect;
+                if (typeof raw !== "number" || !Number.isFinite(raw) || raw < LIMITS.aspectMin || raw > LIMITS.aspectMax) return;
+                const aspect = Math.round(raw * 10000) / 10000;
+                if (session.aspect === aspect) return;
+                session.aspect = aspect;
+                const payload = JSON.stringify({ t: "meta", aspect });
+                for (const ws of session.overlaySockets) sendRaw(ws, payload);
+                for (const viewer of session.viewers.values()) {
+                    if (viewer.socket) sendRaw(viewer.socket, payload);
+                }
+                return;
+            }
             default:
                 return;
         }
@@ -573,7 +594,8 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
                 viewers: viewersPayload(session),
                 pointers: pointersPayload(session),
                 pointingCount: session.pointers.size,
-                hostConnected: true
+                hostConnected: true,
+                aspect: session.aspect
             });
             broadcastState(session);
             return;
@@ -595,7 +617,8 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
                 sessionId: session.id,
                 config: session.config,
                 viewers: viewersPayload(session),
-                pointers: pointersPayload(session)
+                pointers: pointersPayload(session),
+                aspect: session.aspect
             });
             return;
         }
@@ -628,7 +651,8 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             codeRequired: session.config.access === "code" && !viewer.codeVerified,
             self: viewerPayload(viewer),
             viewers: others,
-            pointers: pointersPayload(session)
+            pointers: pointersPayload(session),
+            aspect: session.aspect
         });
         broadcastPeers(session, JSON.stringify({ t: "join", viewer: viewerPayload(viewer) }), ws);
     }
@@ -763,7 +787,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
 
     function baseHeaders(res: ServerResponse): void {
         res.setHeader("Access-Control-Allow-Origin", "*");
-        res.setHeader("Access-Control-Allow-Headers", "content-type");
+        res.setHeader("Access-Control-Allow-Headers", "content-type, authorization");
         res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
         res.setHeader("Cache-Control", "no-store");
         res.setHeader("X-Content-Type-Options", "nosniff");
@@ -835,7 +859,8 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             pointerSweepTimer: null,
             maxAgeTimer: null,
             codeFailures: new Map(),
-            ended: false
+            ended: false,
+            aspect: null
         };
         sessions.set(id, session);
         sessionsByDiscovery.set(session.discoveryKey, id);
@@ -970,6 +995,46 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         });
     });
 
+    // Discord OAuth access tokens arrive only in the Authorization header over HTTPS. They are
+    // checked against /users/@me with a short cache and are never stored, echoed or logged.
+    async function handleDiscordLobby(req: IncomingMessage, res: ServerResponse): Promise<void> {
+        const discord = opts.discord;
+        if (!discord?.configured) {
+            req.resume();
+            respond(res, 200, { configured: false, botReady: false, lobby: null });
+            return;
+        }
+        if (!httpLimiter.consume(`discord:${hostIpOf(req)}`, 40, 1.0)) {
+            req.resume();
+            respond(res, 429, { error: "rate_limited" });
+            return;
+        }
+        const header = req.headers.authorization;
+        const raw = Array.isArray(header) ? header[0] : header;
+        const match = typeof raw === "string" ? /^Bearer ([^\s]{20,256})$/.exec(raw.trim()) : null;
+        req.resume();
+        if (!match) {
+            respond(res, 401, { error: "unauthorized" });
+            return;
+        }
+        let user: { id: string; username: string; } | null = null;
+        try {
+            user = await discord.verifyUser(match[1]!);
+        } catch {
+            user = null;
+        }
+        if (!user) {
+            respond(res, 401, { error: "invalid_token" });
+            return;
+        }
+        respond(res, 200, {
+            configured: true,
+            botReady: discord.botReady(),
+            user: { id: user.id, username: user.username },
+            lobby: discord.lobbyFor(user.id)
+        });
+    }
+
     async function handleHttp(req: IncomingMessage, res: ServerResponse): Promise<void> {
         baseHeaders(res);
         if (req.method === "OPTIONS") {
@@ -995,8 +1060,22 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
                 version: SERVICE_VERSION,
                 protocol: PROTOCOL_VERSION,
                 health: "/health",
-                websocket: WS_PATH
+                websocket: WS_PATH,
+                discord: opts.discord?.configured === true
             });
+            return;
+        }
+        if (req.method === "GET" && url.pathname === "/api/discord/config") {
+            const discord = opts.discord;
+            respond(res, 200, {
+                configured: discord?.configured === true,
+                clientId: discord?.configured ? discord.clientId : null,
+                botReady: discord?.botReady() === true
+            });
+            return;
+        }
+        if (req.method === "POST" && url.pathname === "/api/discord/lobby") {
+            await handleDiscordLobby(req, res);
             return;
         }
         if (req.method !== "POST") {
@@ -1101,6 +1180,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             if (closed) return Promise.resolve();
             closed = true;
             clearInterval(maintenance);
+            try { void opts.discord?.close(); } catch { /* ignore */ }
             for (const session of [...sessions.values()]) endSession(session, "server_shutdown");
             for (const ws of sockets.keys()) ws.terminate();
             sockets.clear();

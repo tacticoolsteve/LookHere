@@ -62,7 +62,7 @@ static class Test
         File.Delete(Install.Patcher);
         File.WriteAllText(Install.Overlay, "corrupt");
         Apply();
-        Assert(File.Exists(Install.Patcher) && Install.VersionOf("overlay") == "0.2.2", "repair");
+        Assert(File.Exists(Install.Patcher) && Install.VersionOf("overlay") == "0.3.0", "repair");
         File.WriteAllText(Install.Overlay, "old");
         File.AppendAllText(Path.Combine(Install.App, "Plugin.zip"), "corrupt");
         try { Apply(); throw new Exception("Corrupt download accepted"); }
@@ -94,6 +94,8 @@ static class Test
         Assert(FrameMatches(), "window frame bounds cover client area");
         Assert(CaptureArea.WindowForProcess(Environment.ProcessId, "LookHere test window") == app.Handle, "process window lookup by title");
         Assert(CaptureArea.WindowForProcess(Environment.ProcessId, "") == app.Handle, "process window lookup by size");
+        Assert(LookHere.Windows.Frame(app.Handle, Environment.ProcessId) is Area testFrame && testFrame.Width > 0 && testFrame.Height > 0
+            && LookHere.Windows.Frame(app.Handle, Environment.ProcessId + 1) == null && LookHere.Windows.IsWindow(app.Handle) && !LookHere.Windows.IsWindow(0), "standalone window frame validation");
         app.Location = new Point(200, 160);
         Assert(FrameMatches(), "window frame follows the window");
         foreach (var n in new[] { 0d, .25, .5, .75, 1d })
@@ -111,6 +113,60 @@ static class Test
             var after = GetForegroundWindow();
             Assert(after != overlay.Handle && (flags & 8) != 0, $"topmost without focus, foreground {before:X} -> {after:X}, overlay {overlay.Handle:X}");
         }
+        // Standalone helpers, Discord sign-in storage, lobby parsing and overlay payloads.
+        Assert(Standalone.DiscoveryKey("guild9", "chan1", "owner1") == "zKY9v_WZ5NeEUFISvVSkRQ"
+            && Standalone.DiscoveryKey(null, "chan1", "owner1") == "iiZt3K2lNPGlnBcW7eOKYQ", "discovery key matches the Vencord plugin formula");
+        string lobbyCode = Standalone.NewLobbyCode();
+        Assert(Standalone.FormatLobbyCode(Standalone.NormalizeLobbyCode(lobbyCode)!) == lobbyCode
+            && Standalone.NormalizeLobbyCode(lobbyCode.ToLowerInvariant())?.Length == 16
+            && Standalone.NormalizeLobbyCode("ABCD-EFGH-JKLM-NPQR") == "ABCDEFGHJKLMNPQR"
+            && Standalone.NormalizeLobbyCode("ABCD-EFGH-JKLM-NPQ0") == null
+            && Standalone.NormalizeLobbyCode("ABCD-EFGH-JKL") == null, "manual lobby code format and validation");
+        Assert(Standalone.VirtualKey("ShiftLeft") == 0xA0 && Standalone.VirtualKey("KeyP") == 'P' && Standalone.VirtualKey("Digit7") == '7'
+            && Standalone.VirtualKey("F12") == 0x7B && Standalone.VirtualKey("Backquote") == 0xC0 && Standalone.VirtualKey("bogus") == 0xA0, "standalone hotkey virtual keys");
+        string verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        string authorize = Standalone.AuthorizeUrl("123456789", "chal", "st");
+        Assert(Standalone.PkceChallenge(verifier) == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+            && Standalone.NewPkceVerifier().Length is >= 43 and <= 128
+            && authorize.Contains("code_challenge_method=S256") && authorize.Contains("scope=identify")
+            && authorize.Contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A47800%2Fcallback"), "PKCE challenge and Discord authorize URL");
+        var fitArea = Area.FitContent(new Area(0, 0, 1000, 1000), 2.0);
+        Assert(fitArea == new Area(0, 250, 1000, 500) && Area.FitContent(new Area(10, 20, 100, 50), null) == new Area(10, 20, 100, 50)
+            && Area.FitContent(new Area(0, 0, 400, 800), 1.0) == new Area(0, 200, 400, 400) && Area.FromJson(fitArea.ToJson()) == fitArea
+            && Area.FromJson(JsonNode.Parse("""{"x":0,"y":0,"width":0,"height":10}""")) == null, "aspect fit and area JSON validation");
+        var tokenFile = Path.Combine(temp, "discord.dat");
+        var auth = new DiscordAuth(tokenFile);
+        var token = new DiscordToken(new string('t', 40), new string('r', 40), DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeMilliseconds(), "123456789");
+        auth.SaveToken(token);
+        Assert(!System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(tokenFile)).Contains("tttttttttt"), "Discord token is encrypted at rest");
+        Assert(new DiscordAuth(tokenFile).LoadToken() == token, "Discord token DPAPI round trip");
+        auth.SignOut();
+        Assert(!File.Exists(tokenFile) && new DiscordAuth(tokenFile).LoadToken() == null, "Discord sign out removes the stored token");
+        var lobbyInfo = RelayApi.ParseLobby(JsonNode.Parse("""{"guildId":"g1","guildName":"Guild","channelId":"c1","channelName":"Voice","members":[{"id":"u1","name":"Ana","streaming":true},{"id":"u2","name":"Ben","streaming":false}],"streams":[{"userId":"u1","name":"Ana"}]}"""));
+        Assert(lobbyInfo != null && Standalone.LobbyLabel(lobbyInfo) == "Guild / Voice" && Standalone.IsStreaming(lobbyInfo, "u1") && !Standalone.IsStreaming(lobbyInfo, "u2")
+            && Standalone.PickStream(lobbyInfo, "u2", "u1")?.UserId == "u1" && Standalone.PickStream(lobbyInfo, "u1", null) == null
+            && Standalone.NextStream(lobbyInfo, "u2", "u1")?.UserId == "u1" && RelayApi.ParseLobby(JsonNode.Parse("""{"guildId":"g1","channelId":""}""")) == null, "Discord lobby parsing and stream choice");
+        var viewerPayload = StartupPayload.Parse(JsonSerializer.Serialize(new
+        {
+            wsUrl = Relay.WebSocketUrl, monitor = 1,
+            viewer = new { sessionId = "session12345", viewerToken = new string('v', 30), wsUrl = Relay.WebSocketUrl, area = new { x = -1920, y = 0, width = 1920, height = 1080 }, hotkeyVk = 0xA0, requireDiscordFocus = true },
+            scale = 1.0, dot = false, showNames = true
+        }));
+        Assert(!viewerPayload.HasHost && viewerPayload.Viewer != null && viewerPayload.Viewer.Area == new Rectangle(-1920, 0, 1920, 1080)
+            && viewerPayload.Viewer.HotkeyVk == 0xA0, "viewer-only overlay payload");
+        var bothPayload = StartupPayload.Parse(JsonSerializer.Serialize(new
+        {
+            wsUrl = Relay.WebSocketUrl, sessionId = "session12345", overlayToken = new string('o', 30), monitor = 1, region = new { x = 0, y = 0, width = 2560, height = 1440 },
+            viewer = new { sessionId = "session67890", viewerToken = new string('w', 30), area = new { x = 0, y = 0, width = 1280, height = 720 } },
+            scale = 1.25, dot = true, showNames = false
+        }));
+        Assert(bothPayload.HasHost && bothPayload.Viewer != null && bothPayload.Region == new Rectangle(0, 0, 2560, 1440)
+            && bothPayload.Viewer.Area == new Rectangle(0, 0, 1280, 720) && bothPayload.Viewer.WsUrl == Relay.WebSocketUrl
+            && bothPayload.Scale == 1.25f && bothPayload.Dot && !bothPayload.ShowNames, "host and viewer overlay payload together");
+        bool missingAreaRejected = false;
+        try { StartupPayload.Parse("""{"wsUrl":"wss://lookhere-relay.onrender.com/ws","viewer":{"sessionId":"session12345","viewerToken":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"}}"""); }
+        catch (FormatException) { missingAreaRejected = true; }
+        Assert(missingAreaRejected, "viewer overlay payload requires a watch area");
         Directory.Delete(temp, true);
     }
 }

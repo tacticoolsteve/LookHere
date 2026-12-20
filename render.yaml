@@ -17,3 +17,8 @@ services:
         value: "1"
       - key: RENDER
         value: "true"
+      # Optional Discord lobby integration (see README). Leave unset to run without it.
+      - key: DISCORD_CLIENT_ID
+        sync: false
+      - key: DISCORD_BOT_TOKEN
+        sync: false

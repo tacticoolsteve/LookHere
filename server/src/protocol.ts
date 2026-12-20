@@ -1,5 +1,5 @@
 export const PROTOCOL_VERSION = 1;
-export const SERVICE_VERSION = "0.2.0";
+export const SERVICE_VERSION = "0.3.0";
 
 export const ACCESS_MODES = ["open", "code", "locked"] as const;
 export type AccessMode = typeof ACCESS_MODES[number];
@@ -30,6 +30,8 @@ export const LIMITS = {
     maxCursorTimeoutMs: 10000,
     bodyBytes: 4096,
     wsPayloadBytes: 2048,
+    aspectMin: 0.05,
+    aspectMax: 20,
     authTimeoutMs: 5000,
     hostGraceMs: 20000,
     viewerGraceMs: 15000,

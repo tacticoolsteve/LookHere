@@ -1,3 +1,4 @@
+import { createDiscordIntegration } from "./discord.js";
 import { createLookHereServer } from "./server.js";
 
 const port = Number(process.env.PORT ?? 8787);
@@ -9,9 +10,26 @@ if (!Number.isInteger(port) || port <= 0 || port > 65535) {
     process.exit(1);
 }
 
+const log = (line: string) => console.log(`[lookhere] ${line}`);
+
+// Optional Discord integration. Without both values the relay works as before and the desktop app
+// uses manual lobby codes. The bot token is read from the environment only and never sent to clients.
+const discord = createDiscordIntegration({
+    botToken: process.env.DISCORD_BOT_TOKEN,
+    clientId: process.env.DISCORD_CLIENT_ID,
+    log
+});
+if (discord.configured) {
+    discord.start();
+    log("Discord lobby matching enabled");
+} else {
+    log("Discord lobby matching not configured (manual lobby codes only)");
+}
+
 const lookhere = createLookHereServer({
     trustProxy,
-    log: line => console.log(`[lookhere] ${line}`)
+    log,
+    discord
 });
 
 const boundPort = await lookhere.listen(port, host);

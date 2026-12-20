@@ -27,7 +27,7 @@ static class Program
                 window.WindowStartupLocation = WindowStartupLocation.Manual;
                 window.Preview(0);
                 window.Show();
-                foreach (var (page, file) in new[] { (0, "home"), (2, "overlay") })
+                foreach (var (page, file) in new[] { (0, "home"), (1, "standalone"), (3, "overlay") })
                 {
                     window.Preview(page);
                     window.UpdateLayout();

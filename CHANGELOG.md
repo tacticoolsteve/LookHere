@@ -1,0 +1,44 @@
+# Changelog
+
+## 0.3.0 - Standalone Discord companion
+
+### Added
+- Standalone launcher flow that does not require Vencord: Discord OAuth2 sign-in (Authorization Code + PKCE S256, loopback redirect `http://127.0.0.1:47800/callback`, no client secret), voice lobby detection and automatic lobby sharing/watching.
+- Manual lobby codes in `XXXX-XXXX-XXXX-XXXX` form as a fallback. They work without Discord sign-in and also on older relays.
+- Viewer layer in the desktop overlay process: draws other viewers' pointers over a watched stream area, sends pointers, pings and a self ring, checks the hold-to-point hotkey through `GetAsyncKeyState`, and gates pointing to the Discord foreground window.
+- Combined host + viewer overlay payload so one overlay process supports sharing and watching at the same time.
+- Stream aspect sharing: host sends `meta` with its share area aspect; relay adds `aspect` to `ready` messages; the viewer layer fits letterboxed video (`Area.FitContent`).
+- Relay endpoints `GET /api/discord/config` and `POST /api/discord/lobby` (Bearer OAuth token, verified against Discord `/users/@me` with a short cache, never stored or logged).
+- Relay Discord bot integration: gateway intents `GUILDS | GUILD_VOICE_STATES`, voice channel and live stream directory, lobby lookup per Discord user (`DISCORD_CLIENT_ID`, `DISCORD_BOT_TOKEN` environment variables).
+- Launcher Standalone tab: account sign in/out, lobby status, automatic lobby toggle, share area (monitor, window picker, custom region), invite-only pointing, viewer list and pointer count, live stream list with Watch / Next stream, manual lobby code entry, invite code unlock, watch area, overlay install shortcut.
+- Window picker and window frame queries for standalone share areas.
+
+### Changed
+- Launcher pages are now Home, Standalone, Plugin, Overlay, Updates and Settings. The plugin page is optional.
+- Overlay page saves without closing Discord when the Vencord plugin is not active, and standalone pointers pick up the new options right away.
+- Relay service version is 0.3.0; protocol version stays 1 for backward compatibility.
+- Automatic standalone lobbies pause while the Vencord plugin is active to avoid double pointers. Manual controls still work.
+
+### Fixed
+- Overlay page save no longer requires closing Discord for standalone-only users.
+- Kept the 0.2.2 overlay frame alignment fix and the launcher update/rollback behavior.
+
+### Known limits
+- Discord's official APIs do not expose the capture source of another user's stream. Standalone hosts choose the share area explicitly and viewers choose the watch area; pointers align when both match the Discord stream layout.
+- The bot only sees guild voice channels it can view. DMs and group calls need lobby codes.
+- The viewer overlay only sends pointers while Discord is the active window.
+- Automatic lobbies need relay 0.3.0 deployed with a Discord application. The live relay version is reported by `/health`.
+
+## 0.2.2
+- Overlay aligns pointers to the visible window frame of shared windows (title bar and borders included).
+- Launcher closes and restarts Discord automatically for plugin, overlay and setup changes.
+- Launcher update checks and rollback hardening; manifest notes read as UTF-8 text.
+
+## 0.2.1
+- Window frame alignment and bootstrap fixes.
+
+## 0.2.0
+- First public launcher, installer, updater, desktop overlay with capture exclusion and Vencord plugin.
+
+## 0.1.0
+- Initial relay, Vencord plugin and overlay prototype.

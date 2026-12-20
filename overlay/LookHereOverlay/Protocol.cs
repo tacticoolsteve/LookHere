@@ -5,9 +5,9 @@ namespace LookHereOverlay;
 
 internal sealed class StartupPayload
 {
-    public required string WsUrl { get; init; }
-    public required string SessionId { get; init; }
-    public required string OverlayToken { get; init; }
+    public string WsUrl { get; init; } = "";
+    public string SessionId { get; init; } = "";
+    public string OverlayToken { get; init; } = "";
     public int Monitor { get; init; } = 1;
     public int? Pid { get; init; }
     public string WindowTitle { get; init; } = "";
@@ -18,6 +18,12 @@ internal sealed class StartupPayload
     public float Scale { get; init; } = 1;
     public bool Dot { get; init; }
 
+    /// <summary>Optional standalone viewer layer. Plugin payloads never include it.</summary>
+    public ViewerLayer? Viewer { get; init; }
+
+    /// <summary>True when this overlay draws remote pointers for a hosted session (the plugin mode).</summary>
+    public bool HasHost => SessionId.Length > 0 && OverlayToken.Length > 0;
+
     public static StartupPayload Parse(string json)
     {
         using var doc = JsonDocument.Parse(json);
@@ -27,7 +33,7 @@ internal sealed class StartupPayload
         var wsUrl = GetString(root, "wsUrl");
         var sessionId = GetString(root, "sessionId");
         var token = GetString(root, "overlayToken");
-        if (string.IsNullOrEmpty(wsUrl) || string.IsNullOrEmpty(sessionId) || string.IsNullOrEmpty(token))
+        if (string.IsNullOrEmpty(wsUrl))
             throw new FormatException("Startup payload is missing required fields.");
 
         if (!Uri.TryCreate(wsUrl, UriKind.Absolute, out var uri) || (uri.Scheme != "ws" && uri.Scheme != "wss"))
@@ -36,8 +42,15 @@ internal sealed class StartupPayload
 #if !DEBUG
         if (wsUrl != Relay.WebSocketUrl) throw new FormatException("Unexpected relay.");
 #endif
-        if (sessionId.Length is < 8 or > 128 || token.Length is < 20 or > 128)
+        bool hasHost = sessionId.Length > 0 || token.Length > 0;
+        if (hasHost && (sessionId.Length is < 8 or > 128 || token.Length is < 20 or > 128))
             throw new FormatException("Invalid session or token length.");
+
+        ViewerLayer? viewer = null;
+        if (root.TryGetProperty("viewer", out var viewerEl) && viewerEl.ValueKind == JsonValueKind.Object)
+            viewer = ParseViewer(viewerEl, uri.ToString());
+        if (!hasHost && viewer == null)
+            throw new FormatException("Startup payload is missing required fields.");
 
         int monitor = 1;
         if (root.TryGetProperty("monitor", out var monitorEl) && monitorEl.TryGetInt32(out var parsedMonitor))
@@ -69,7 +82,48 @@ internal sealed class StartupPayload
             Scale = root.TryGetProperty("scale", out var scale) ? Math.Clamp(scale.GetSingle(), 0.6f, 2f) : 1f,
             Dot = root.TryGetProperty("dot", out var dot) && dot.GetBoolean(),
             Pid = pid,
-            WindowTitle = title
+            WindowTitle = title,
+            Viewer = viewer
+        };
+    }
+
+    private static ViewerLayer ParseViewer(JsonElement el, string defaultWsUrl)
+    {
+        var sessionId = GetString(el, "sessionId");
+        var token = GetString(el, "viewerToken");
+        if (sessionId.Length is < 8 or > 128 || token.Length is < 20 or > 128)
+            throw new FormatException("Invalid viewer session or token length.");
+        var wsUrl = GetString(el, "wsUrl");
+        if (string.IsNullOrEmpty(wsUrl)) wsUrl = defaultWsUrl;
+        if (!Uri.TryCreate(wsUrl, UriKind.Absolute, out var uri) || (uri.Scheme != "ws" && uri.Scheme != "wss"))
+            throw new FormatException("wsUrl must be a ws:// or wss:// URL.");
+#if !DEBUG
+        if (wsUrl != Relay.WebSocketUrl) throw new FormatException("Unexpected relay.");
+#endif
+        if (!el.TryGetProperty("area", out var areaEl) || areaEl.ValueKind != JsonValueKind.Object
+            || !areaEl.TryGetProperty("x", out var xEl) || !xEl.TryGetInt32(out int x)
+            || !areaEl.TryGetProperty("y", out var yEl) || !yEl.TryGetInt32(out int y)
+            || !areaEl.TryGetProperty("width", out var wEl) || !wEl.TryGetInt32(out int width)
+            || !areaEl.TryGetProperty("height", out var hEl) || !hEl.TryGetInt32(out int height))
+            throw new FormatException("Viewer payload is missing the watch area.");
+        var area = CaptureArea.Valid(new Rectangle(x, y, width, height)) ?? throw new FormatException("Invalid watch area.");
+        double? aspect = null;
+        if (el.TryGetProperty("aspect", out var aspectEl) && aspectEl.ValueKind == JsonValueKind.Number
+            && aspectEl.TryGetDouble(out double parsedAspect) && parsedAspect >= 0.05 && parsedAspect <= 20)
+            aspect = parsedAspect;
+        int hotkey = 0xA0;
+        if (el.TryGetProperty("hotkeyVk", out var keyEl) && keyEl.TryGetInt32(out int vk) && vk > 0 && vk < 255)
+            hotkey = vk;
+        bool requireFocus = !el.TryGetProperty("requireDiscordFocus", out var focusEl) || focusEl.ValueKind != JsonValueKind.False;
+        return new ViewerLayer
+        {
+            SessionId = sessionId,
+            ViewerToken = token,
+            WsUrl = uri.ToString(),
+            Area = area,
+            Aspect = aspect,
+            HotkeyVk = hotkey,
+            RequireDiscordFocus = requireFocus
         };
     }
 
@@ -79,6 +133,18 @@ internal sealed class StartupPayload
             return el.GetString() ?? "";
         return "";
     }
+}
+
+/// <summary>Standalone viewer layer: draws other viewers' pointers over a watched stream area and sends local pointing.</summary>
+internal sealed class ViewerLayer
+{
+    public required string SessionId { get; init; }
+    public required string ViewerToken { get; init; }
+    public required string WsUrl { get; init; }
+    public Rectangle Area { get; init; }
+    public double? Aspect { get; init; }
+    public int HotkeyVk { get; init; } = 0xA0;
+    public bool RequireDiscordFocus { get; init; } = true;
 }
 
 internal sealed class ViewerInfo
@@ -94,6 +160,7 @@ internal sealed class PointerState
     public double Y;
     public double TargetX;
     public double TargetY;
+    public bool ViewerLayer;
 }
 
 internal sealed class PingState
@@ -102,6 +169,7 @@ internal sealed class PingState
     public double Y;
     public System.Drawing.Color Color;
     public long StartMs;
+    public bool ViewerLayer;
 }
 
 internal static class ColorUtil

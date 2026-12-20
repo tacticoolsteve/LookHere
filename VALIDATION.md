@@ -1,4 +1,26 @@
-# LookHere 0.2.0 validation
+# LookHere validation
+
+## 0.3.0 checks on Windows x64
+
+### Automated checks run
+
+- `npm --prefix server test`: 18 relay tests pass. New tests cover the host `meta` aspect broadcast and limits, `GET /api/discord/config`, `POST /api/discord/lobby` without Discord configuration, lobby lookup with a fake voice directory, voice state directory events, and `createDiscordIntegration` disabled cases.
+- `npm run test:plugin`: plugin store, protocol, geometry and stream-menu patch tests pass with `LOOKHERE_VERSION = 0.3.0`.
+- `npm run test:video`: Chromium video test passes (150% device scale, bars, resize, cover, two pointers, Shift, second document, cleanup).
+- `npm run test:windows`: existing updater, installer rollback, Vencord CLI, overlay flag and frame tests pass, plus new standalone tests: discovery key matches the plugin formula (reference hashes computed with Node), manual lobby code format and validation, hotkey virtual keys, PKCE S256 RFC 7636 test vector and authorize URL, aspect fit / area JSON validation, window frame validation, DPAPI encryption at rest, DPAPI round trip, sign-out deletion, lobby JSON parsing and stream choice, viewer-only overlay payload, combined host+viewer payload and rejection of a viewer payload without a watch area.
+- `./scripts/package.ps1` built plugin, overlay, launcher publish, bundle, manifest (0.3.0), portable ZIP, installer and SHA256SUMS. Manifest notes are 2.6 KB; component hashes match the assets; launcher and overlay report version 0.3.0.
+- `dotnet build desktop/LookHere.csproj -c Release` and `dotnet build overlay/LookHereOverlay/LookHereOverlay.csproj -c Release`: 0 warnings.
+
+### Not verified here (needs live services or hardware)
+
+1. **Live Discord sign-in and bot.** No Discord application credentials were available. The OAuth2 PKCE flow was checked with a unit test and the loopback callback code was reviewed, but a real browser consent, token exchange, refresh and the gateway bot connection were not run. The redirect URI `http://127.0.0.1:47800/callback` must be registered in the Discord Developer Portal.
+2. **Live automatic lobby matching.** The relay running at `https://lookhere-relay.onrender.com/health` still reports 0.1.0. Automatic lobbies need relay 0.3.0 deployed with `DISCORD_CLIENT_ID` and `DISCORD_BOT_TOKEN`. Manual lobby codes and basic sharing work against the 0.1.0 relay.
+3. **Two-PC pointer placement in standalone mode.** One PC cannot show host and viewer views of the same Discord stream. Check center, corners, letterboxed and pillarboxed video, 125%/150% scale, ultrawide and mixed-DPI secondary monitors, Discord fullscreen and windowed stream views, window share mode and custom regions. Also confirm the pointer overlay does not appear in the stream you share.
+4. **Simultaneous share and watch, lobby switching and disconnection.** With a second Discord account or PC: start and stop a stream, switch voice channels, watch two live streams and use Next stream, stop a stream while someone watches, switch the invite-only option while viewers are connected, and clear pointers.
+5. **Overlay in installer and update flows from a live install.** `scripts/package.ps1 -TestSetup` could not run while the user's LookHere launcher was open (the installer fixture uses the same mutex). The packaged installer and portable ZIP were built, not installed here.
+6. **Resource use.** No CPU/RAM/network benchmark was rerun for 0.3.0. The standalone loop polls the relay lobby every 5 s while signed in and the overlay only runs timers while pointers or pings are active, but this is not measured.
+
+## 0.2.0 validation
 
 ## Automated checks on Windows x64
 

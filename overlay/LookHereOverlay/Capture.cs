@@ -84,4 +84,21 @@ internal static class CaptureArea
         && (long)rect.Width * rect.Height <= 36_000_000 ? rect : null;
 
     public static float Pixel(double n, int length) => (float)Math.Clamp(n * length, 0, length - 1);
+
+    /// <summary>
+    /// Picture rectangle inside an area when a video of the given aspect ratio (width / height) is shown
+    /// with centred "contain" fitting. Without an aspect ratio the whole area is the picture.
+    /// </summary>
+    public static Rectangle FitContent(Rectangle area, double? aspect)
+    {
+        if (area.Width <= 0 || area.Height <= 0) return Rectangle.Empty;
+        if (aspect is not double a || !(a >= 0.05) || !(a <= 20)) return area;
+        double areaAspect = (double)area.Width / area.Height;
+        double width, height;
+        if (a > areaAspect) { width = area.Width; height = width / a; }
+        else { height = area.Height; width = height * a; }
+        int w = Math.Max(1, Math.Min(area.Width, (int)Math.Round(width)));
+        int h = Math.Max(1, Math.Min(area.Height, (int)Math.Round(height)));
+        return new Rectangle(area.X + (area.Width - w) / 2, area.Y + (area.Height - h) / 2, w, h);
+    }
 }
