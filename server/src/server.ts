@@ -59,7 +59,16 @@ interface RateEntry {
     lastSeen: number;
 }
 
+interface Grant {
+    userId: string;
+    guildId: string;
+    channelId: string;
+    role: "host" | "viewer";
+    expires: number;
+}
+
 interface Viewer {
+    voiceUser?: string;
     id: string;
     tokenHash: string;
     name: string;
@@ -75,6 +84,7 @@ interface Viewer {
 }
 
 interface Session {
+    voiceHost?: string;
     id: string;
     discoveryKey: string;
     hostTokenHash: string;
@@ -809,6 +819,71 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         res.end(payload);
     }
 
+    // Automatic streams use a reserved namespace. Legacy plugin keys and manual codes
+    // have no access to these sessions, even when all Discord IDs are known.
+    const grants = new Map<string, Grant>();
+    const leases = new Map<string, number>();
+    function issueGrant(grant: Grant): string {
+        const token = randomBytes(32).toString("base64url");
+        if (grants.size >= 4096) grants.delete(grants.keys().next().value!);
+        grants.set(sha256(token), grant);
+        return token;
+    }
+
+    function matches(userId: string, key: string, host: boolean, grant?: Grant): boolean {
+        if (!opts.discord?.botReady() || (leases.get(userId) ?? 0) <= Date.now()) return false;
+        const lobby = opts.discord.lobbyFor(userId);
+        if (!lobby || (grant && (grant.guildId !== lobby.guildId || grant.channelId !== lobby.channelId))) return false;
+        return lobby.streams.some(stream => {
+            if (host !== (stream.userId === userId)) return false;
+            const input = ["lookhere", "v1", lobby.guildId, lobby.channelId, stream.userId].join(":");
+            return key === "vc1_" + createHash("sha256").update(input).digest().subarray(0, 16).toString("base64url");
+        });
+    }
+
+    const voiceKey = /^vc1_[A-Za-z0-9_-]{22}$/;
+    function authorize(req: IncomingMessage, key: string, role: Grant["role"]) {
+        const header = req.headers.authorization ?? "";
+        if (!/^Bearer [A-Za-z0-9_-]{43}$/.test(header)) return;
+        const hash = sha256(header.slice(7));
+        const grant = grants.get(hash);
+        if (!grant || grant.role !== role || grant.expires <= Date.now()
+            || !matches(grant.userId, key, role === "host", grant)) return;
+        // Consumption is synchronous with creation. A host which hasn't connected
+        // yet must not burn a waiting viewer's permission on every 404.
+        return { userId: grant.userId, consume: () => grants.delete(hash) };
+    }
+
+    function reconcileVoice(): void {
+        for (const session of sessions.values()) {
+            if (!session.voiceHost) continue;
+            if (!matches(session.voiceHost, session.discoveryKey, true)) {
+                endSession(session, "voice_ended");
+                continue;
+            }
+            for (const viewer of session.viewers.values()) {
+                if (viewer.voiceUser && matches(viewer.voiceUser, session.discoveryKey, false)) continue;
+                closeSocket(viewer.socket, 4004, "voice_left");
+                viewer.socket = null;
+                removeViewer(session, viewer.id, true);
+            }
+        }
+    }
+    opts.discord?.onChange?.(() => {
+        if (!opts.discord?.botReady()) {
+            grants.clear();
+            leases.clear();
+        }
+        reconcileVoice();
+    });
+    const voiceSweep = setInterval(() => {
+        const now = Date.now();
+        for (const [key, grant] of grants) if (grant.expires <= now) grants.delete(key);
+        for (const [id, expires] of leases) if (expires <= now) leases.delete(id);
+        reconcileVoice();
+    }, 5000);
+    voiceSweep.unref();
+
     function createSession(req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>): void {
         if (!httpLimiter.consume(`create:${hostIpOf(req)}`, 12, 0.2)) {
             respond(res, 429, { error: "rate_limited" });
@@ -816,6 +891,12 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         }
         if (!isValidDiscoveryKey(body.discoveryKey)) {
             respond(res, 400, { error: "invalid_discovery_key" });
+            return;
+        }
+        const protectedStream = voiceKey.test(body.discoveryKey);
+        const grant = protectedStream ? authorize(req, body.discoveryKey, "host") : undefined;
+        if (protectedStream && !grant) {
+            respond(res, 403, { error: "membership_required" });
             return;
         }
         const existingId = sessionsByDiscovery.get(body.discoveryKey);
@@ -842,6 +923,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         const overlayToken = randomBytes(32).toString("base64url");
         const now = Date.now();
         const session: Session = {
+            voiceHost: grant?.userId,
             id,
             discoveryKey: body.discoveryKey,
             hostTokenHash: sha256(hostToken),
@@ -862,6 +944,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             ended: false,
             aspect: null
         };
+        grant?.consume();
         sessions.set(id, session);
         sessionsByDiscovery.set(session.discoveryKey, id);
         armHostExpiry(session);
@@ -887,6 +970,12 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         }
         if (!isValidDiscoveryKey(body.discoveryKey)) {
             respond(res, 400, { error: "invalid_discovery_key" });
+            return;
+        }
+        const protectedStream = voiceKey.test(body.discoveryKey);
+        const grant = protectedStream ? authorize(req, body.discoveryKey, "viewer") : undefined;
+        if (protectedStream && !grant) {
+            respond(res, 403, { error: "membership_required" });
             return;
         }
         const sessionId = sessionsByDiscovery.get(body.discoveryKey);
@@ -957,6 +1046,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         const viewerToken = randomBytes(32).toString("base64url");
         const tokenHash = sha256(viewerToken);
         const viewer: Viewer = {
+            voiceUser: grant?.userId,
             id: viewerId,
             tokenHash,
             name: sanitizeName(body.name),
@@ -970,6 +1060,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             lastDenyAt: 0,
             lastDenyReason: ""
         };
+        grant?.consume();
         session.viewers.set(viewerId, viewer);
         session.viewersByToken.set(tokenHash, viewerId);
         viewer.disconnectTimer = setTimeout(() => {
@@ -1021,17 +1112,33 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         try {
             user = await discord.verifyUser(match[1]!);
         } catch {
-            user = null;
+            respond(res, 503, { error: "discord_unavailable" });
+            return;
         }
         if (!user) {
             respond(res, 401, { error: "invalid_token" });
             return;
         }
+        if (req.headers["x-lookhere-lobby"] !== "1") {
+            respond(res, 426, { error: "update_required" });
+            return;
+        }
+        const userId = user.id;
+        const lobby = discord.botReady() ? discord.lobbyFor(userId) : null;
+        let hostGrant, viewerGrant;
+        if (lobby) {
+            const now = Date.now();
+            leases.set(user.id, now + 30000);
+            const base = { userId: user.id, guildId: lobby.guildId, channelId: lobby.channelId, expires: now + 15000 };
+            if (lobby.streams.some(s => s.userId === userId)) hostGrant = issueGrant({ ...base, role: "host" });
+            viewerGrant = issueGrant({ ...base, role: "viewer" });
+        }
         respond(res, 200, {
+            hostGrant, viewerGrant,
             configured: true,
             botReady: discord.botReady(),
             user: { id: user.id, username: user.username },
-            lobby: discord.lobbyFor(user.id)
+            lobby
         });
     }
 
@@ -1042,11 +1149,19 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             return;
         }
         const url = new URL(req.url ?? "/", "http://localhost");
+        const configured = opts.discord?.configured === true;
+        const botReady = opts.discord?.botReady() === true;
+        if (req.method === "GET" && url.pathname === "/ready") {
+            const ready = !closed && (!configured || botReady);
+            respond(res, ready ? 200 : 503, { ready, version: SERVICE_VERSION, configured, botReady });
+            return;
+        }
         if (req.method === "GET" && url.pathname === "/health") {
             respond(res, 200, {
                 status: "ok",
                 service: "lookhere-relay",
                 version: SERVICE_VERSION,
+                configured, botReady,
                 uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
                 sessions: sessions.size,
                 connections: connectionCount,
@@ -1180,6 +1295,9 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             if (closed) return Promise.resolve();
             closed = true;
             clearInterval(maintenance);
+            clearInterval(voiceSweep);
+            grants.clear();
+            leases.clear();
             try { void opts.discord?.close(); } catch { /* ignore */ }
             for (const session of [...sessions.values()]) endSession(session, "server_shutdown");
             for (const ws of sockets.keys()) ws.terminate();

@@ -1,0 +1,42 @@
+using LookHere;
+
+// This project links the real launcher state machine to a loopback-only relay.
+var root = Directory.CreateTempSubdirectory("LookHere-lobby-test-").FullName;
+Environment.SetEnvironmentVariable("LOCALAPPDATA", root);
+Environment.SetEnvironmentVariable("APPDATA", Path.Combine(root, "Roaming"));
+Environment.SetEnvironmentVariable("VENCORD_USER_DATA_DIR", null);
+if (Install.Local != root) throw new Exception("Test isolation failed");
+Directory.CreateDirectory(Install.Root);
+try
+{
+    foreach (var file in Directory.GetFiles("overlay/LookHereOverlay/bin/Debug/net10.0-windows"))
+        File.Copy(file, Path.Combine(Install.Root, Path.GetFileName(file)));
+    new DiscordAuth().SaveToken(new DiscordToken(args[0].PadRight(32, 'x'), null,
+        DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeMilliseconds(), "12345678"));
+    using var manager = new StandaloneManager(new JsonObject(), () => { });
+    manager.Start();
+    var reported = new HashSet<string>();
+    for (int i = 0; i < 250; i++)
+    {
+        await Task.Delay(200);
+        var s = manager.Snapshot;
+        if (s.HostConnected && s.ViewerStatus == "watching" && s.ViewerCount == 1
+            && reported.Add(s.HostLobbyName)) Console.WriteLine(s.HostLobbyName);
+        if (reported.Count == 3)
+        {
+            await Task.Delay(2000);
+            return;
+        }
+    }
+    throw new TimeoutException("Expected two-way sharing after channel switch and restart");
+}
+finally
+{
+    Directory.Delete(root, true);
+}
+
+static class Relay
+{
+    public static string Origin => "http://127.0.0.1:" + ushort.Parse(Environment.GetEnvironmentVariable("TEST_PORT")!);
+    public static string WebSocketUrl => Origin.Replace("http:", "ws:") + "/ws";
+}

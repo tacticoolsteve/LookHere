@@ -9,6 +9,7 @@ internal sealed class StandaloneSnapshot
     public bool SignedIn { get; init; }
     public string AccountName { get; init; } = "";
     public bool Configured { get; init; }
+    public string RelayStatus { get; init; } = "Checking relay";
     public bool BotReady { get; init; }
     public bool SigningIn { get; init; }
     public string LobbyText { get; init; } = "";
@@ -127,22 +128,6 @@ internal sealed class ViewerSession
     public string? Error;
     public string? InviteCode;
     public volatile bool Stopped;
-    private volatile ClientWebSocket? _socket;
-
-    public void Attach(ClientWebSocket socket)
-    {
-        _socket = socket;
-        if (Stopped) { try { socket.Abort(); } catch { } }
-    }
-
-    public void Detach() { _socket = null; }
-
-    public void CloseSocket()
-    {
-        var socket = _socket;
-        if (socket == null) return;
-        try { socket.Abort(); } catch { }
-    }
 }
 
 internal sealed class WatchIntent
@@ -200,7 +185,9 @@ internal sealed partial class StandaloneManager : IDisposable
     private string _lobbyStreamsSig = "";
     private string? _lobbyError;
     private string? _lobbyErrorShown;
+    private bool _relayOffline;
     private bool _lobbyPolling;
+    private string? _hostGrant, _viewerGrant;
     private DateTime _nextLobbyAt = DateTime.MinValue;
     private DateTime _lastLobbyOkAt = DateTime.MinValue;
 
@@ -369,7 +356,7 @@ internal sealed partial class StandaloneManager : IDisposable
             dirty = true;
         }
 
-        if (!_configFetching && now >= _nextConfigAt && (!_configLoaded || !_configured || !_botReady))
+        if (!_configFetching && now >= _nextConfigAt)
         {
             _nextConfigAt = DateTime.MaxValue;
             BeginConfigFetch();
@@ -390,7 +377,7 @@ internal sealed partial class StandaloneManager : IDisposable
                 var stream = _lobby.Streams.FirstOrDefault(s => s.UserId == _userId);
                 if (stream != null)
                 {
-                    desiredKey = Standalone.DiscoveryKey(_lobby.GuildId, _lobby.ChannelId, stream.UserId);
+                    desiredKey = "vc1_" + Standalone.DiscoveryKey(_lobby.GuildId, _lobby.ChannelId, stream.UserId);
                     ownerId = stream.UserId;
                 }
             }
@@ -421,7 +408,7 @@ internal sealed partial class StandaloneManager : IDisposable
         {
             if (_viewer != null && _viewer.Auto)
             {
-                string? pickKey = pick != null ? Standalone.DiscoveryKey(_lobby!.GuildId, _lobby.ChannelId, pick.UserId) : null;
+                string? pickKey = pick != null ? "vc1_" + Standalone.DiscoveryKey(_lobby!.GuildId, _lobby.ChannelId, pick.UserId) : null;
                 if (pick == null || _viewer.DiscoveryKey != pickKey)
                 {
                     StopViewerSession(_viewer);
@@ -430,7 +417,7 @@ internal sealed partial class StandaloneManager : IDisposable
             }
             if (_viewer == null && pick != null && now >= _nextAutoViewerAt)
             {
-                string key = Standalone.DiscoveryKey(_lobby!.GuildId, _lobby.ChannelId, pick.UserId);
+                string key = "vc1_" + Standalone.DiscoveryKey(_lobby!.GuildId, _lobby.ChannelId, pick.UserId);
                 BeginViewerJoin(true, key, pick.UserId, pick.Name, null);
                 dirty = true;
             }
@@ -792,6 +779,7 @@ internal sealed partial class StandaloneManager : IDisposable
             SignedIn = _signedIn,
             AccountName = _signedIn ? DisplayName() : "",
             Configured = _configured,
+            RelayStatus = _relayOffline ? "Reconnecting" : _configLoaded ? "Relay online" : "Checking relay",
             BotReady = _botReady,
             SigningIn = _signingIn,
             LobbyText = lobbyText,

@@ -1,6 +1,3 @@
-using System.Net.WebSockets;
-using System.Text;
-
 namespace LookHere;
 
 internal sealed partial class StandaloneManager
@@ -73,6 +70,7 @@ internal sealed partial class StandaloneManager
         if (_host != null && _host.Mode == "auto") RemoveHost(_host);
         if (_viewer != null && _viewer.Auto) StopViewerSession(_viewer);
         _signedIn = false;
+        _hostGrant = _viewerGrant = null;
         _lobby = null;
         _lobbySig = "";
         _lobbyStreamsSig = "";
@@ -109,6 +107,7 @@ internal sealed partial class StandaloneManager
         bool wasConfigured = _configured;
         string? oldClient = _config.ClientId;
         _configLoaded = true;
+        _relayOffline = false;
         _configured = info.Configured;
         _config = info;
         _botReady = info.Configured && info.BotReady;
@@ -128,7 +127,7 @@ internal sealed partial class StandaloneManager
             SignOutInternal("The relay's Discord application changed. Sign in again.");
             _config = info;
             _configured = true;
-            _nextConfigAt = info.BotReady ? DateTime.MaxValue : DateTime.UtcNow.AddSeconds(15);
+            _nextConfigAt = info.BotReady ? DateTime.UtcNow.AddSeconds(60) : DateTime.UtcNow.AddSeconds(15);
             Publish();
             return;
         }
@@ -137,7 +136,7 @@ internal sealed partial class StandaloneManager
             _signedIn = true;
             _nextLobbyAt = DateTime.MinValue;
         }
-        _nextConfigAt = info.BotReady ? DateTime.MaxValue : now.AddSeconds(15);
+        _nextConfigAt = info.BotReady ? DateTime.UtcNow.AddSeconds(60) : now.AddSeconds(15);
         if ((!wasConfigured || oldClient != info.ClientId) && _signedIn) _nextLobbyAt = DateTime.MinValue;
         Publish();
     }
@@ -146,7 +145,8 @@ internal sealed partial class StandaloneManager
     {
         _configFetching = false;
         _nextConfigAt = DateTime.UtcNow.AddSeconds(_configured ? 30 : 15);
-        Install.Log("Discord config check failed: " + ex.Message);
+        _relayOffline = true;
+        Publish();
     }
 
     private void BeginLobbyPoll()
@@ -227,11 +227,15 @@ internal sealed partial class StandaloneManager
             Publish();
             return;
         }
+        bool recovering = _lobbyError != null;
+        _relayOffline = false;
         _lobbyError = null;
         _lobbyErrorShown = null;
         _lastLobbyOkAt = now;
+        bool dirty = recovering || _botReady != result.BotReady || _userId != result.UserId || _userName != result.UserName;
         _botReady = result.BotReady;
-        bool dirty = false;
+        _hostGrant = result.HostGrant;
+        _viewerGrant = result.ViewerGrant;
         // Never act on cached voice states while the Discord bot is offline.
         if (!string.IsNullOrEmpty(result.UserId) && _userId != null && result.UserId != _userId)
         {
@@ -242,7 +246,12 @@ internal sealed partial class StandaloneManager
         }
         if (!string.IsNullOrEmpty(result.UserId)) _userId = result.UserId;
         if (!string.IsNullOrEmpty(result.UserName)) _userName = result.UserName;
-        var lobby = result.BotReady ? result.Lobby : null;
+        var lobby = result.BotReady && _viewerGrant != null ? result.Lobby : null;
+        if (result.Lobby != null && _viewerGrant == null)
+        {
+            _lobbyError = "The relay needs the secure lobby update. Use a manual lobby code.";
+            dirty = true;
+        }
         string sig = LobbySignature(lobby);
         if (sig != _lobbySig)
         {
@@ -271,6 +280,7 @@ internal sealed partial class StandaloneManager
         _lobbyPolling = false;
         if (!_signedIn) return;
         var now = DateTime.UtcNow;
+        _relayOffline = ex.Status == 0 || ex.Status >= 500;
         _lobbyError = ex.Status == 0 || ex.Status >= 500 ? "Reconnecting to the LookHere relay…" : ex.Message;
         _nextLobbyAt = now.AddMilliseconds(ex.Code == "rate_limited" ? 6000 : 2500);
         if (_lobbyErrorShown != _lobbyError || _lobby == null) { _lobbyErrorShown = _lobbyError; Publish(); }
@@ -298,12 +308,13 @@ internal sealed partial class StandaloneManager
         if (!auto && _manualWatch != null) _manualWatch.LastError = null;
         Publish();
         string name = DisplayName();
+        string? grant = auto ? _viewerGrant : null;
         var ct = _lifetime.Token;
         _ = Task.Run(async () =>
         {
             try
             {
-                var joined = await RelayApi.JoinSession(key, name, code, ct).ConfigureAwait(false);
+                var joined = await RelayApi.JoinSession(key, name, code, ct, grant).ConfigureAwait(false);
                 Post(() => OnViewerJoined(gen, session, joined));
             }
             catch (OperationCanceledException) { }
@@ -320,6 +331,7 @@ internal sealed partial class StandaloneManager
         session.WsUrl = joined.WsUrl;
         session.CanPoint = joined.CanPoint;
         session.CodeRequired = joined.CodeRequired;
+        if (session.Auto && joined.CodeRequired) _nextLobbyAt = DateTime.MinValue;
         session.State = "connecting";
         session.Error = null;
         _codeError = null;
@@ -333,8 +345,6 @@ internal sealed partial class StandaloneManager
             _viewerNotice = null;
             _viewerNoticeRetrying = false;
         }
-        var ct = _lifetime.Token;
-        _ = Task.Run(() => ViewerSocketLoop(gen, session, ct));
         Publish();
     }
 
@@ -369,10 +379,15 @@ internal sealed partial class StandaloneManager
             return;
         }
 
-        if (ex.Code == "session_not_found")
+        if (ex.Code == "membership_required")
+        {
+            _nextLobbyAt = now;
+            _nextAutoViewerAt = now.AddSeconds(2);
+        }
+        else if (ex.Code == "session_not_found")
         {
             _nextAutoViewerAt = now.AddMilliseconds(1500);
-            _nextLobbyAt = now.AddMilliseconds(300);
+            // Keep the normal poll interval while waiting for the host.
         }
         else if (ex.Code is "rate_limited" or "server_busy" or "session_full")
         {
@@ -388,72 +403,6 @@ internal sealed partial class StandaloneManager
             _viewerNoticeRetrying = transient;
         }
         Publish();
-    }
-
-    private async Task ViewerSocketLoop(int gen, ViewerSession session, CancellationToken ct)
-    {
-        var uri = new Uri(session.WsUrl);
-        int attempt = 0;
-        while (!ct.IsCancellationRequested && !session.Stopped && gen == Volatile.Read(ref _viewerGen) && _viewer == session)
-        {
-            bool gotReady = false;
-            bool lost = false;
-            int closeCode = 0;
-            try
-            {
-                using var ws = new ClientWebSocket();
-                ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
-                ws.Options.KeepAliveTimeout = TimeSpan.FromSeconds(10);
-                session.Attach(ws);
-                using var readyCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                readyCts.CancelAfter(12000);
-                await ws.ConnectAsync(uri, readyCts.Token).ConfigureAwait(false);
-                string auth = new JsonObject { ["t"] = "auth", ["role"] = "viewer", ["sessionId"] = session.SessionId, ["token"] = session.ViewerToken }.ToJsonString();
-                await ws.SendAsync(Encoding.UTF8.GetBytes(auth), WebSocketMessageType.Text, true, readyCts.Token).ConfigureAwait(false);
-
-                var buffer = new byte[16 * 1024];
-                using var messageBuffer = new MemoryStream();
-                while (!ct.IsCancellationRequested && !session.Stopped && gen == Volatile.Read(ref _viewerGen) && ws.State == WebSocketState.Open)
-                {
-                    WebSocketReceiveResult result;
-                    try { result = await ws.ReceiveAsync(new ArraySegment<byte>(buffer), gotReady ? ct : readyCts.Token).ConfigureAwait(false); }
-                    catch (OperationCanceledException) when (!ct.IsCancellationRequested) { break; }
-                    if (result.MessageType == WebSocketMessageType.Close)
-                    {
-                        closeCode = ws.CloseStatus.HasValue ? (int)ws.CloseStatus.Value : 0;
-                        break;
-                    }
-                    messageBuffer.Write(buffer, 0, result.Count);
-                    if (messageBuffer.Length > 64 * 1024) { messageBuffer.SetLength(0); break; }
-                    if (!result.EndOfMessage) continue;
-
-                    string json = Encoding.UTF8.GetString(messageBuffer.GetBuffer(), 0, (int)messageBuffer.Length);
-                    messageBuffer.SetLength(0);
-                    var info = InspectViewerMessage(json);
-                    if (info.Ready)
-                    {
-                        gotReady = true;
-                        attempt = 0;
-                    }
-                    if (info.Ended) lost = true;
-                    Post(() => OnViewerMessage(gen, session, info.Ready, info.Ended, info.CanPoint, info.CodeRequired));
-                }
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
-            catch (Exception) { Post(() => OnViewerSocketError(gen, session)); }
-            finally { session.Detach(); }
-
-            if (ct.IsCancellationRequested || session.Stopped || gen != Volatile.Read(ref _viewerGen)) break;
-            if (lost || closeCode is 4001 or 4004)
-            {
-                Post(() => HandleViewerLost(session));
-                break;
-            }
-            attempt++;
-            Post(() => OnViewerSocketError(gen, session));
-            int delay = Math.Min(5000, 500 * (1 << Math.Min(attempt - 1, 4)));
-            try { await Task.Delay(delay, ct).ConfigureAwait(false); } catch (OperationCanceledException) { break; }
-        }
     }
 
     private static (bool Ready, bool Ended, bool? CanPoint, bool? CodeRequired) InspectViewerMessage(string json)
@@ -499,7 +448,6 @@ internal sealed partial class StandaloneManager
         _viewer = null;
         _viewerGen++;
         session.Stopped = true;
-        session.CloseSocket();
         _codeError = null;
         _verifyBusy = false;
         var now = DateTime.UtcNow;
@@ -520,7 +468,6 @@ internal sealed partial class StandaloneManager
         if (_viewer == session) _viewer = null;
         _viewerGen++;
         session.Stopped = true;
-        session.CloseSocket();
         _codeError = null;
         _verifyBusy = false;
     }
@@ -562,6 +509,7 @@ internal sealed partial class StandaloneManager
         int gen = _viewerGen;
         int submit = ++_codeSubmit;
         string key = viewer.DiscoveryKey;
+        string? grant = viewer.Auto ? _viewerGrant : null;
         string name = DisplayName();
         var ct = _lifetime.Token;
         Publish();
@@ -569,7 +517,7 @@ internal sealed partial class StandaloneManager
         {
             try
             {
-                var joined = await RelayApi.JoinSession(key, name, trimmed, ct).ConfigureAwait(false);
+                var joined = await RelayApi.JoinSession(key, name, trimmed, ct, grant).ConfigureAwait(false);
                 Post(() => OnCodeVerified(gen, submit, viewer, trimmed, joined));
             }
             catch (OperationCanceledException) { }
@@ -591,7 +539,6 @@ internal sealed partial class StandaloneManager
         }
         _viewerGen++;
         old.Stopped = true;
-        old.CloseSocket();
         var next = new ViewerSession
         {
             Auto = old.Auto,
@@ -607,10 +554,7 @@ internal sealed partial class StandaloneManager
             State = "connecting"
         };
         _viewer = next;
-        int nextGen = _viewerGen;
         _codeError = null;
-        var ct = _lifetime.Token;
-        _ = Task.Run(() => ViewerSocketLoop(nextGen, next, ct));
         Publish();
     }
 
@@ -625,8 +569,10 @@ internal sealed partial class StandaloneManager
             HandleViewerLost(viewer);
             return;
         }
+        if (viewer.Auto) _nextLobbyAt = DateTime.MinValue;
         _codeError = ex.Code switch
         {
+            "membership_required" => "Refreshing voice access. Please try the code again.",
             "invalid_code" => "Incorrect invite code.",
             "too_many_attempts" => "Too many incorrect codes. Wait a few minutes and try again.",
             _ => "Could not verify the code. Check the relay connection."

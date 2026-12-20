@@ -23,13 +23,14 @@ internal sealed partial class StandaloneManager
         if (host.State != "reconnecting") host.State = "starting";
         Publish();
         string key = host.DiscoveryKey;
+        string? grant = host.Mode == "auto" ? _hostGrant : null;
         string access = host.InviteOnly ? "code" : "open";
         var ct = _lifetime.Token;
         _ = Task.Run(async () =>
         {
             try
             {
-                var created = await RelayApi.CreateSession(key, true, access, ct).ConfigureAwait(false);
+                var created = await RelayApi.CreateSession(key, true, access, ct, grant).ConfigureAwait(false);
                 Post(() => OnHostCreated(gen, host, created));
             }
             catch (OperationCanceledException) { }

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.1 - Standalone lobby access and simultaneous streams
+
+- The overlay owns the viewer connection and reports status to the launcher. Sharing and watching can run together without replacing the viewer socket.
+- Discord sign-in keeps PKCE and DPAPI. The relay checks application, scope and expiry, then issues separate single-use voice grants valid for 15 seconds. A 30-second membership lease refreshes through lobby polls. Channel changes, stopped streams and bot outages revoke access.
+- Gateway heartbeat monitoring, session resume, fresh guild snapshots, relay retry and separate health and readiness routes support a single Render Free service.
+- Added launcher connection indicators and Discord window hit testing. Tested host and viewer layers, negative monitor coordinates, aspect fitting, channel changes and relay restart.
+- Update both standalone clients and the relay for automatic rooms. Version 0.3.0 lacks voice grants. Manual codes and optional plugin rooms remain available separately. See [setup](DISCORD-SETUP.md).
+
 ## 0.3.0 - Standalone Discord companion
 
 ### Added

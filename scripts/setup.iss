@@ -24,7 +24,9 @@ Compression=lzma2/fast
 SolidCompression=yes
 UninstallDisplayIcon={app}\LookHere.exe
 CloseApplications=no
+#ifndef Fixture
 AppMutex=Local\LookHereLauncher
+#endif
 
 [Tasks]
 Name: "desktop"; Description: "Create a desktop shortcut"; Flags: unchecked

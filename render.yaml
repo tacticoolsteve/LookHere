@@ -7,7 +7,8 @@ services:
     buildCommand: npm ci && npm run build
     startCommand: npm start
     healthCheckPath: /health
-    autoDeploy: true
+    branch: codex/standalone-031
+    autoDeployTrigger: "off"
     envVars:
       - key: NODE_VERSION
         value: "22"
@@ -15,9 +16,7 @@ services:
         value: "0.0.0.0"
       - key: TRUST_PROXY
         value: "1"
-      - key: RENDER
-        value: "true"
-      # Optional Discord lobby integration (see README). Leave unset to run without it.
+      # Optional Discord lobby integration (see DISCORD-SETUP.md). Leave unset to run without it.
       - key: DISCORD_CLIENT_ID
         sync: false
       - key: DISCORD_BOT_TOKEN

@@ -1,5 +1,13 @@
 # LookHere validation
 
+## 0.3.1 on Windows x64
+
+- npm test passed 21 relay and 24 plugin tests plus the stream menu fixture. OAuth responses and Discord Gateway events were simulated, including a missing heartbeat ACK, session resume and replay. Membership tests cover role isolation, replay, wrong channels, revocation and bot downtime.
+- npm run test:standalone used the real launcher state machine and two Debug overlay processes on loopback with a simulated Discord directory. Both users shared and watched, switched voice channels and recovered after the relay restarted. A separate overlay test checked the status pipe, permission updates and shutdown.
+- npm run test:windows passed 45 assertions including isolated repair, uninstall, rollback, DPAPI and frame checks. The 96–192 DPI cases use calculated physical rectangles. npm run test:video passed Chromium at 150% scale.
+- npm run package -- -TestSetup verifies an isolated Inno Setup installation and component digests. The test fixture uses a separate installation path and can run alongside an open launcher. Release installers still check the launcher mutex.
+- Remaining checks require real Discord consent, a rotated production token, a deployed service, real Go Live streams, two PCs, mixed physical displays and a clean Windows installation. See [the checklist](DISCORD-SETUP.md). Version 0.3.0 remains on the manual protocol and cannot enter protected automatic rooms.
+
 ## 0.3.0 checks on Windows x64
 
 ### Automated checks run

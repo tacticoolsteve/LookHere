@@ -34,6 +34,8 @@ jobs:
         run: |
           dotnet run --project tests/windows
           if ($LASTEXITCODE) { throw "Windows tests failed" }
+          npm run test:standalone
+          if ($LASTEXITCODE) { throw "Standalone tests failed" }
           npm run test:video
           if ($LASTEXITCODE) { throw "Video tests failed" }
           Push-Location .vencord-ref

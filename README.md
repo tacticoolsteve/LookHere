@@ -1,8 +1,10 @@
-# LookHere 0.3.0
+# LookHere 0.3.1
 
 Point at a friend's Discord stream with **Left Shift**. The streamer sees your cursor over their shared screen or window. Other LookHere viewers see it in Discord. A click sends a visual ping. You never control the streamer's mouse.
 
 LookHere works **standalone** with the official Discord client. Vencord is optional.
+
+**Rollout:** Check [relay health](https://lookhere-relay.onrender.com/health). Until version 0.3.1 is deployed and both configured and botReady are true, use manual lobby codes. Older relays may lack aspect fitting. Update the launcher and overlay together. See [Discord and Render setup](DISCORD-SETUP.md).
 
 [Download LookHere-Setup.exe](https://github.com/tacticoolsteve/LookHere/releases/latest/download/LookHere-Setup.exe) · [All releases and checksums](https://github.com/tacticoolsteve/LookHere/releases) · [Changelog](CHANGELOG.md)
 
@@ -35,7 +37,7 @@ Discord's official APIs do not tell LookHere which window or screen a stream sho
 | Window | Your stream shows one whole window. LookHere uses the visible window frame (title bar and borders included). |
 | Custom region | Your stream shows a cropped area. Select exactly the rectangle the stream shows. |
 
-Viewers choose the watch area: the whole monitor that shows the Discord stream, or a custom region drawn around the video picture. When Discord reports the stream's aspect ratio, the viewer layer fits pointers into the letterboxed video inside the watch area. If pointers are offset, reselect the region around the video or share the whole monitor. Do not use cropping or borders encoded inside the stream video with region mode.
+Viewers choose the watch area: the whole monitor that shows the Discord stream, or a custom region drawn around the video picture. When the host reports the stream's aspect ratio, the viewer layer fits pointers into the letterboxed video inside the watch area. If pointers are offset, reselect the region around the video or share the whole monitor. Do not use cropping or borders encoded inside the stream video with region mode.
 
 ### Discord API limits
 
@@ -46,7 +48,7 @@ Viewers choose the watch area: the whole monitor that shows the Discord stream, 
 
 ### Relay setup for automatic lobbies
 
-The official relay at `https://lookhere-relay.onrender.com/` is configured automatically by the launcher and overlay. Automatic voice lobbies need relay **0.3.0** with these environment variables:
+The official relay at `https://lookhere-relay.onrender.com/` is configured automatically by the launcher and overlay. Automatic voice lobbies need relay **0.3.1** with these environment variables:
 
 - `DISCORD_CLIENT_ID` — the Discord application's client ID (public clients use PKCE, no secret).
 - `DISCORD_BOT_TOKEN` — a bot token from the same Discord Developer Portal application.
@@ -59,7 +61,7 @@ Install the plugin from **Plugin → Install and enable**. LookHere closes Disco
 
 LookHere uses a **custom Vencord build** and the official Vencord Installer CLI. Third-party client modifications may violate Discord's terms. Use the software at your own discretion. A standard Vencord loader can be restored on removal. LookHere declines to replace unrecognized custom builds. If you maintain your own build, use the [source instructions](#build-from-source) to include LookHere alongside your other plugins.
 
-Standalone hosts and plugin viewers (or the reverse) in the same voice channel derive the same lobby key, so they can share with each other. When the Vencord plugin is active, automatic standalone lobbies pause to avoid double pointers; the manual standalone controls still work.
+Legacy plugin users can still point at other plugin streams. Automatic standalone lobbies have a separate membership check. Use the standalone launcher on both PCs for these lobbies. When the Vencord plugin is active, automatic standalone lobbies pause to avoid double pointers; the manual standalone controls still work.
 
 ## Point and ping
 
@@ -94,12 +96,12 @@ Use **Plugin → Remove** to disconnect the managed build and remove the overlay
 ## Troubleshooting and privacy
 
 - **Connecting or reconnecting** — The [Render relay](https://lookhere-relay.onrender.com/health) can take a minute to wake. LookHere retries with backoff during cold starts and reconnects when the network returns. Sessions are memory-only and disappear on relay restart. Re-enter an invite code after a new session starts.
-- **No automatic lobby** — Check `/health` reports version 0.3.0, that the relay has the Discord bot configured (the Standalone tab says *Discord lobbies not set up on this relay* otherwise), that you signed in, and that the voice channel is visible to the bot. Join a voice channel and start a stream in Discord. Manual lobby codes work without any of this.
+- **No automatic lobby** — Check `/health` reports version 0.3.1, that the relay has the Discord bot configured (the Standalone tab says *Discord lobbies not set up on this relay* otherwise), that you signed in, and that the voice channel is visible to the bot. Join a voice channel and start a stream in Discord. Manual lobby codes work without any of this.
 - **Sign-in window** — The browser returns to port 47800 on `127.0.0.1`. If another program holds that port, close it and try again. If the relay's Discord application changed, sign in again.
 - **No pointers** — Check that both people have the overlay installed and running, the viewer watches the correct stream, the host allows pointers (invite-only needs the invite code), and the Discord window has focus. Only one watched stream is targeted at a time.
 - **Diagnostics** — Use **Settings → Open logs**. Logs and the managed build live in `%LOCALAPPDATA%\LookHere`. The launcher supports optional Windows startup, tray mode and light theme.
-- **Data sent** — HTTPS and WSS on the official relay's `/ws` route carry an opaque lookup key derived from Discord IDs (or a random manual lobby code), a display name, pointer coordinates, pings, permissions, stream aspect and ephemeral session credentials. During Discord sign-in, the OAuth access token is sent only in the `Authorization` header to the official relay's `/api/discord/lobby` over HTTPS and is checked against Discord `/users/@me`; the relay does not store or log it. The token is stored on your PC with Windows DPAPI. The bot token never leaves the relay. No screen images, chat or window titles go to LookHere. The hosting provider sees connection IPs. The launcher also contacts GitHub for releases and Discord for sign-in and token refresh.
-- **Access** — Role tokens are scoped to a session. The server checks pointer permissions, payload sizes, normalized positions, rate limits and failed invite attempts. It cannot independently verify Discord membership or names for manual lobby codes. Anyone who can derive the lookup key can join an open session. Use an invite code for trusted pointing. Read-only viewers can still receive names and pointer data.
+- **Data sent** — HTTPS and WSS on the official relay's `/ws` route carry an opaque lookup key derived from Discord IDs (or a random manual lobby code), a display name, pointer coordinates, pings, permissions, stream aspect and ephemeral session credentials. During Discord sign-in, the OAuth access token is sent only in the `Authorization` header to the official relay's `/api/discord/lobby` over HTTPS and is checked against Discord `/oauth2/@me`; the relay does not store or log it. The token is stored on your PC with Windows DPAPI. The bot token never leaves the relay. No screen images, chat or window titles go to LookHere. The hosting provider sees connection IPs. The launcher also contacts GitHub for releases and Discord for sign-in and token refresh.
+- **Access** — Role tokens are scoped to a session. The server checks pointer permissions, payload sizes, normalized positions, rate limits and failed invite attempts. It cannot independently verify Discord membership or names for manual lobby codes. Automatic rooms require one-use grants bound to a role and voice channel. The server rechecks live stream ownership and membership and closes sessions on voice loss. Legacy plugin rooms and manual codes rely on the lookup key. Use an invite code for trusted pointing. Read-only viewers can still receive names and pointer data.
 
 ## Build from source
 
@@ -119,6 +121,6 @@ npm run test:windows
 
 Packaging checks out [Vencord 1.15.22](https://github.com/Vendicated/Vencord/tree/69557744dcd57933f60172bb725d8967eb2b1b9f), installs its pinned pnpm dependencies and verifies [Vencord Installer v1.5.3](https://github.com/Vencord/Installer/tree/v1.5.3). Build artifacts, the versioned manifest and SHA256SUMS.txt go to `release/assets`. GitHub Actions builds and tests these packages on Windows. Publish the entire asset set together under the matching v-prefixed tag.
 
-Production configuration lives in `plugin/production.json`. For development only, run `npm --prefix server run build` and `npm --prefix server start`. Set `LOOKHERE_RELAY_URL=http://127.0.0.1:8787` in the build environment and pass `--dev` to the plugin build. Use a Debug overlay for local WS. Production builds require the official WSS route. Set `DISCORD_CLIENT_ID` and `DISCORD_BOT_TOKEN` for the local relay to try automatic lobbies; omit them to test manual lobby codes and client behavior. The existing [Render Blueprint](render.yaml) deploys the server with optional Discord variables.
+Production configuration lives in `plugin/production.json`. For development only, run `npm --prefix server run build` and `npm --prefix server start`. Set `LOOKHERE_RELAY_URL=http://127.0.0.1:8787` in the build environment and pass `--dev` to the plugin build. Use a Debug overlay for local WS. Production builds require the official WSS route. Set `DISCORD_CLIENT_ID` and `DISCORD_BOT_TOKEN` for the local relay to try automatic lobbies; omit them to test manual lobby codes and client behavior. The [Render Blueprint](render.yaml) describes the single web service. Deployment is manual.
 
 See [validation and benchmarks](VALIDATION.md) and the [changelog](CHANGELOG.md). LookHere source is [MIT licensed](LICENSE). The packaged Vencord build and installer include their respective GPL licenses. Their pinned source links above and the LookHere tag identify the sources used to build the package.

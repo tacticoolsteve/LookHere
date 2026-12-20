@@ -62,7 +62,7 @@ static class Test
         File.Delete(Install.Patcher);
         File.WriteAllText(Install.Overlay, "corrupt");
         Apply();
-        Assert(File.Exists(Install.Patcher) && Install.VersionOf("overlay") == "0.3.0", "repair");
+        Assert(File.Exists(Install.Patcher) && Install.VersionOf("overlay") == "0.3.1", "repair");
         File.WriteAllText(Install.Overlay, "old");
         File.AppendAllText(Path.Combine(Install.App, "Plugin.zip"), "corrupt");
         try { Apply(); throw new Exception("Corrupt download accepted"); }
@@ -130,6 +130,19 @@ static class Test
             && Standalone.NewPkceVerifier().Length is >= 43 and <= 128
             && authorize.Contains("code_challenge_method=S256") && authorize.Contains("scope=identify")
             && authorize.Contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A47800%2Fcallback"), "PKCE challenge and Discord authorize URL");
+        foreach (var dpi in new[] { 96, 120, 144, 192 })
+        {
+            int scale(int n) => n * dpi / 96;
+            var watch = new Rectangle(-scale(1600), -scale(120), scale(1600), scale(900));
+            var picture = CaptureArea.FitContent(watch, 4d / 3);
+            Assert(picture == new Rectangle(-scale(1400), -scale(120), scale(1200), scale(900))
+                && !picture.Contains(watch.Left, watch.Top)
+                && CaptureArea.Pixel((watch.Left + watch.Width / 2 - picture.Left) / (double)picture.Width, 2560) == 1280
+                && CaptureArea.Pixel(1, 1440) == 1439, $"physical pixels, pillarbox and negative monitor at {dpi} DPI");
+            var resized = CaptureArea.FitContent(watch, 2);
+            Assert(resized.Y == watch.Y + watch.Height / 18 && resized.Height == scale(800)
+                && !resized.Contains(watch.Left, watch.Top), $"resize and letterbox at {dpi} DPI");
+        }
         var fitArea = Area.FitContent(new Area(0, 0, 1000, 1000), 2.0);
         Assert(fitArea == new Area(0, 250, 1000, 500) && Area.FitContent(new Area(10, 20, 100, 50), null) == new Area(10, 20, 100, 50)
             && Area.FitContent(new Area(0, 0, 400, 800), 1.0) == new Area(0, 200, 400, 400) && Area.FromJson(fitArea.ToJson()) == fitArea

@@ -20,6 +20,7 @@ public partial class MainWindow
                 : s.SignedIn ? "Signed in as " + s.AccountName
                 : s.SigningIn ? "Waiting for your browser…"
                 : "Not signed in";
+            sAccount.Text += "  ·  " + s.RelayStatus + (s.Configured ? s.BotReady ? "  ·  Bot online" : "  ·  Bot offline" : "");
             sSignButton.Content = s.SignedIn ? "Sign out" : s.SigningIn ? "Signing in…" : "Sign in";
             sSignButton.IsEnabled = !s.SigningIn && (s.SignedIn || s.Configured);
             sLobbyText!.Text = s.LobbyText;

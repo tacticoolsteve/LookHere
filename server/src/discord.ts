@@ -21,6 +21,7 @@ import { WebSocket } from "ws";
 export interface DiscordUser {
     id: string;
     username: string;
+    expires?: number;
 }
 
 export interface LobbyMember {
@@ -49,6 +50,7 @@ export interface DiscordDirectory {
     botReady(): boolean;
     verifyUser(token: string): Promise<DiscordUser | null>;
     lobbyFor(userId: string): LobbyInfo | null;
+    onChange?(callback: () => void): void;
     close(): Promise<void>;
 }
 
@@ -87,6 +89,8 @@ function memberName(member: any): string | null {
 export class VoiceDirectory {
     private readonly guilds = new Map<string, GuildRecord>();
 
+    clear(): void { this.guilds.clear(); }
+
     guild(guildId: string): GuildRecord | undefined {
         return this.guilds.get(guildId);
     }
@@ -105,8 +109,6 @@ export class VoiceDirectory {
                 return;
             }
             case "GUILD_DELETE": {
-                // Unavailable guilds stay cached; real removals drop their state.
-                if (d.unavailable === true) return;
                 this.guilds.delete(String(d.id));
                 return;
             }
@@ -120,7 +122,10 @@ export class VoiceDirectory {
             }
             case "CHANNEL_DELETE": {
                 const guild = this.guilds.get(String(d.guild_id));
-                if (guild && typeof d.id === "string") guild.channels.delete(d.id);
+                if (guild && typeof d.id === "string") {
+                    guild.channels.delete(d.id);
+                    for (const [id, state] of guild.voice) if (state.channelId === d.id) guild.voice.delete(id);
+                }
                 return;
             }
             case "VOICE_STATE_UPDATE": return this.voiceState(d);
@@ -184,6 +189,7 @@ export class VoiceDirectory {
             const self = guild.voice.get(userId);
             if (!self?.channelId) continue;
             const channel = guild.channels.get(self.channelId);
+            if (!channel || ![2, 13].includes(channel.type)) continue;
             const members: LobbyMember[] = [];
             const streams: LobbyStream[] = [];
             for (const [id, state] of guild.voice) {
@@ -208,6 +214,7 @@ export class VoiceDirectory {
 export interface DiscordBotOptions {
     token: string;
     gatewayUrl?: string;
+    changed?: () => void;
     log?: (line: string) => void;
 }
 
@@ -221,6 +228,11 @@ export class DiscordBot {
     private heartbeat: NodeJS.Timeout | null = null;
     private reconnectTimer: NodeJS.Timeout | null = null;
     private attempts = 0;
+    private sessionId: string | null = null;
+    private awaitingAck = false;
+    private lastIdentify = 0;
+    private helloTimer?: NodeJS.Timeout;
+    private resumeUrl?: string;
     private readonly gatewayUrl: string;
 
     constructor(private readonly options: DiscordBotOptions) {
@@ -244,7 +256,7 @@ export class DiscordBot {
         if (this.closed) return;
         let socket: WebSocket;
         try {
-            socket = new WebSocket(this.gatewayUrl, { handshakeTimeout: 15000 });
+            socket = new WebSocket(this.sessionId && this.resumeUrl ? this.resumeUrl : this.gatewayUrl, { handshakeTimeout: 15000 });
         } catch (error) {
             this.log(`discord gateway create failed: ${error instanceof Error ? error.message : "unknown"}`);
             this.scheduleReconnect();
@@ -252,23 +264,25 @@ export class DiscordBot {
         }
         this.ws = socket;
         this.ready = false;
-        this.seq = null;
+        this.helloTimer = setTimeout(() => socket.terminate(), 30000);
+        this.helloTimer.unref();
         this.log("discord gateway connecting");
 
         socket.on("message", data => {
             if (this.ws !== socket) return;
             this.handle(data.toString());
         });
-        socket.on("close", (code, reason) => {
+        socket.on("close", (code) => {
             if (this.ws !== socket) return;
             this.ws = null;
             this.ready = false;
             this.clearHeartbeat();
-            const why = reason?.toString?.() ?? "";
-            this.log(`discord gateway closed (${code}${why ? " " + why : ""})`);
-            // Fatal authentication closes should not spin: back off longer for them.
+            this.options.changed?.();
+            this.log(`discord gateway closed (${code})`);
+            if ([4004, 4007, 4009, 4010, 4011, 4012, 4013, 4014].includes(code)) this.sessionId = null;
             if (code === 4004 || code === 4010 || code === 4011 || code === 4012 || code === 4013 || code === 4014) {
-                this.attempts = Math.max(this.attempts, 5);
+                this.log("discord gateway configuration rejected, check token and intents then restart");
+                return;
             }
             this.scheduleReconnect();
         });
@@ -281,7 +295,8 @@ export class DiscordBot {
     private scheduleReconnect(): void {
         if (this.closed || this.reconnectTimer) return;
         this.attempts++;
-        const delay = Math.min(60000, 1000 * (2 ** Math.min(this.attempts - 1, 6)));
+        const delay = Math.max(this.sessionId ? 0 : this.lastIdentify + 5500 - Date.now(),
+            Math.min(60000, 1000 * (2 ** Math.min(this.attempts - 1, 6))));
         this.reconnectTimer = setTimeout(() => {
             this.reconnectTimer = null;
             this.connect();
@@ -290,7 +305,9 @@ export class DiscordBot {
     }
 
     private clearHeartbeat(): void {
-        if (this.heartbeat) clearInterval(this.heartbeat);
+        clearTimeout(this.helloTimer);
+        if (this.heartbeat) clearTimeout(this.heartbeat);
+        this.awaitingAck = false;
         this.heartbeat = null;
     }
 
@@ -316,46 +333,68 @@ export class DiscordBot {
         switch (msg.op) {
             case 10: {
                 const interval = Number(msg.d?.heartbeat_interval);
-                this.clearHeartbeat();
-                const beat = () => this.send({ op: 1, d: this.seq });
-                if (Number.isFinite(interval) && interval >= 1000) {
-                    this.heartbeat = setInterval(beat, Math.max(1000, Math.floor(interval)));
-                    this.heartbeat.unref?.();
-                    const first = setTimeout(beat, Math.floor(interval * Math.random()));
-                    first.unref?.();
+                if (this.heartbeat || !Number.isFinite(interval) || interval < 1000) {
+                    this.ws?.terminate();
+                    return;
                 }
+                const beat = () => {
+                    if (this.awaitingAck) { this.ws?.terminate(); return; }
+                    this.awaitingAck = true;
+                    this.send({ op: 1, d: this.seq });
+                    this.heartbeat = setTimeout(beat, interval);
+                    this.heartbeat.unref();
+                };
+                this.heartbeat = setTimeout(beat, Math.floor(interval * Math.random()));
+                this.heartbeat.unref();
+                if (this.sessionId && this.seq !== null) {
+                    this.send({ op: 6, d: { token: this.options.token, session_id: this.sessionId, seq: this.seq } });
+                    return;
+                }
+                this.seq = null;
+                this.lastIdentify = Date.now();
                 this.send({
                     op: 2,
                     d: {
                         token: this.options.token,
                         intents: GATEWAY_INTENTS,
-                        properties: { os: "win32", browser: "lookhere-relay", device: "lookhere-relay" }
+                        properties: { os: process.platform, browser: "lookhere-relay", device: "lookhere-relay" }
                     }
                 });
                 return;
             }
+            case 11: this.awaitingAck = false; return;
             case 1: {
                 this.send({ op: 1, d: this.seq });
                 return;
             }
             case 7: {
                 // Discord asks for an immediate reconnect.
-                this.ws?.close(4000, "reconnect");
+                this.ws?.terminate();
                 return;
             }
             case 9: {
-                this.ws?.close(4000, "invalid_session");
+                if (msg.d !== true) this.sessionId = null;
+                this.ws?.terminate();
                 return;
             }
             case 0: {
                 if (typeof msg.t !== "string") return;
                 try {
-                    if (msg.t === "READY") {
+                    if (msg.t === "READY" || msg.t === "RESUMED") {
+                        clearTimeout(this.helloTimer);
+                        if (msg.t === "READY") {
+                            this.directory.clear();
+                            this.sessionId = msg.d?.session_id ?? null;
+                            const url = msg.d?.resume_gateway_url;
+                            this.resumeUrl = typeof url === "string" && /^wss:\/\/[a-z0-9.-]+\.discord\.gg\/?$/i.test(url)
+                                ? url.replace(/\/$/, "") + "/?v=10&encoding=json" : undefined;
+                        }
                         this.ready = true;
                         this.attempts = 0;
                         this.log("discord gateway ready");
                     } else {
                         this.directory.apply({ t: msg.t, d: msg.d });
+                        if (this.ready && /^(VOICE_STATE_UPDATE|GUILD_CREATE|GUILD_DELETE|CHANNEL_DELETE)$/.test(msg.t)) this.options.changed?.();
                     }
                 } catch (error) {
                     this.log(`discord event failed: ${error instanceof Error ? error.message : "unknown"}`);
@@ -381,26 +420,31 @@ export class DiscordBot {
 
 export const DISCORD_API = "https://discord.com/api/v10";
 
-/** Checks an OAuth2 access token with the official /users/@me endpoint. Never logs the token. */
+/** Checks an OAuth2 access token with the official /oauth2/@me endpoint. Never logs the token. */
 export async function verifyDiscordToken(
     token: string,
+    clientId: string,
     fetchImpl: typeof fetch = fetch
 ): Promise<DiscordUser | null> {
     if (typeof token !== "string" || token.length < 20 || token.length > 256 || /[\s]/.test(token)) return null;
     try {
-        const response = await fetchImpl(`${DISCORD_API}/users/@me`, {
+        const response = await fetchImpl(`${DISCORD_API}/oauth2/@me`, {
             headers: { Authorization: `Bearer ${token}` },
             signal: AbortSignal.timeout(6000)
         });
-        if (!response.ok) return null;
-        const body = await response.json() as any;
+        if (response.status === 401 || response.status === 403) return null;
+        if (!response.ok) throw new Error("Discord unavailable");
+        const auth = await response.json() as any;
+        if (auth?.application?.id !== clientId || !Array.isArray(auth.scopes) || !auth.scopes.includes("identify")
+            || !(Date.parse(auth.expires) > Date.now())) return null;
+        const body = auth.user;
         if (!body || typeof body.id !== "string" || !/^\d{5,32}$/.test(body.id)) return null;
         const username = typeof body.global_name === "string" && body.global_name.trim()
             ? body.global_name.trim()
             : typeof body.username === "string" && body.username.trim() ? body.username.trim() : "Discord user";
-        return { id: body.id, username: username.slice(0, 64) };
+        return { id: body.id, username: username.slice(0, 64), expires: Date.parse(auth.expires) };
     } catch {
-        return null;
+        throw new Error("Discord unavailable");
     }
 }
 
@@ -417,8 +461,9 @@ export function createDiscordIntegration(options: DiscordIntegrationOptions = {}
     const botToken = options.botToken?.trim() || "";
     const clientId = options.clientId?.trim() || "";
     const configured = /^[0-9]{5,32}$/.test(clientId) && botToken.length >= 20;
-    const bot = configured ? new DiscordBot({ token: botToken, log: options.log }) : null;
-    const verify = options.verify ?? ((token: string) => verifyDiscordToken(token));
+    let changed: (() => void) | undefined;
+    const bot = configured ? new DiscordBot({ token: botToken, log: options.log, changed: () => changed?.() }) : null;
+    const verify = options.verify ?? ((token: string) => verifyDiscordToken(token, clientId));
     const cache = new Map<string, { user: DiscordUser; expires: number; }>();
 
     async function verifyUser(token: string): Promise<DiscordUser | null> {
@@ -430,7 +475,7 @@ export function createDiscordIntegration(options: DiscordIntegrationOptions = {}
         const user = await verify(token);
         if (user) {
             if (cache.size >= 200) cache.delete(cache.keys().next().value!);
-            cache.set(key, { user, expires: now + 60000 });
+            cache.set(key, { user, expires: Math.min(now + 60000, user.expires ?? Infinity) });
         }
         return user;
     }
@@ -442,6 +487,7 @@ export function createDiscordIntegration(options: DiscordIntegrationOptions = {}
         verifyUser,
         // Never serve cached voice states while the gateway is down.
         lobbyFor: (userId: string) => (configured && bot && bot.isReady ? bot.directory.lobbyFor(userId) : null),
+        onChange: callback => { changed = callback; },
         start: () => bot?.start(),
         close: async () => { bot?.close(); }
     };

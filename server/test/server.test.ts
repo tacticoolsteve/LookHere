@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { connect } from "node:net";
 import test, { type TestContext } from "node:test";
-import { WebSocket } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
 
-import { createDiscordIntegration, VoiceDirectory } from "../src/discord.js";
+import { createDiscordIntegration, DiscordBot, verifyDiscordToken, VoiceDirectory } from "../src/discord.js";
 import { LIMITS, PALETTE } from "../src/protocol.js";
 import { createLookHereServer, type LookHereServer, type LookHereServerOptions } from "../src/server.js";
 
@@ -159,7 +159,7 @@ test("health and service endpoints are UptimeRobot compatible", async t => {
     const body = await health.json();
     assert.equal(body.status, "ok");
     assert.equal(body.service, "lookhere-relay");
-    assert.equal(body.version, "0.3.0");
+    assert.equal(body.version, "0.3.1");
     assert.equal(body.sessions, 0);
     assert.equal(body.connections, 0);
 
@@ -701,7 +701,7 @@ test("Discord endpoints stay off and safe without configuration", async t => {
     assert.deepEqual(lobby.json, { configured: false, botReady: false, lobby: null });
     const root = await (await fetch(`${base}/`)).json();
     assert.equal(root.discord, false);
-    assert.equal(root.version, "0.3.0");
+    assert.equal(root.version, "0.3.1");
 });
 
 test("Discord lobby matches users with a verified OAuth token", async t => {
@@ -734,8 +734,12 @@ test("Discord lobby matches users with a verified OAuth token", async t => {
     assert.equal(bad.status, 401);
     assert.equal(bad.json.error, "invalid_token");
 
-    const good = await post(base, "/api/discord/lobby", {}, { authorization: `Bearer ${valid}` });
+    const good = await post(base, "/api/discord/lobby", {}, { "x-lookhere-lobby": "1", authorization: `Bearer ${valid}` });
     assert.equal(good.status, 200);
+    assert.equal(good.json.hostGrant.length, 43);
+    assert.equal(good.json.viewerGrant.length, 43);
+    delete good.json.hostGrant;
+    delete good.json.viewerGrant;
     assert.deepEqual(good.json, { configured: true, botReady: true, user: { id: "42", username: "Alice" }, lobby });
     assert.deepEqual(seenTokens, ["wrong-token-12345678901234567890", valid]);
 
@@ -797,7 +801,7 @@ test("voice directory tracks channels and live streams from gateway events", () 
     directory.apply({ t: "VOICE_STATE_UPDATE", d: { guild_id: "g1", user_id: "u1", channel_id: null } });
     assert.equal(directory.lobbyFor("u1"), null);
     directory.apply({ t: "GUILD_DELETE", d: { id: "g2", unavailable: true } });
-    assert.notEqual(directory.lobbyFor("u9"), null);
+    assert.equal(directory.lobbyFor("u9"), null);
     directory.apply({ t: "GUILD_DELETE", d: { id: "g2" } });
     assert.equal(directory.lobbyFor("u9"), null);
 
@@ -819,4 +823,101 @@ test("Discord integration is disabled without a bot token and client id", async 
     const noClient = createDiscordIntegration({ botToken: "x".repeat(40) });
     assert.equal(noClient.configured, false);
     await noClient.close();
+});
+
+test("Discord OAuth checks app, identify scope and expiry, and separates outages from invalid tokens", async () => {
+    const token = "t".repeat(32);
+    const auth = { application: { id: "12345" }, user: { id: "67890", username: "Sam" },
+        scopes: ["identify"], expires: new Date(Date.now() + 90000).toISOString() };
+    const check = (patch = {}) => verifyDiscordToken(token, "12345", async (url, init) => {
+        assert.equal(String(url), "https://discord.com/api/v10/oauth2/@me");
+        assert.equal(new Headers(init?.headers).get("authorization"), "Bearer " + token);
+        return Response.json({ ...auth, ...patch });
+    });
+    assert.equal((await check())?.id, "67890");
+    assert.equal(await check({ scopes: [] }), null);
+    assert.equal(await check({ application: { id: "22222" } }), null);
+    assert.equal(await check({ expires: new Date(0).toISOString() }), null);
+    await assert.rejects(verifyDiscordToken(token, "12345", async () => new Response(null, { status: 503 })));
+});
+
+test("voice grants are role-bound and single use, channel moves revoke sockets, manual remains online", async t => {
+    const directory = new VoiceDirectory();
+    directory.apply({ t: "GUILD_CREATE", d: { id: "guild9", channels: [{ id: "chan1", type: 2 }, { id: "chan2", type: 2 }],
+        voice_states: [{ user_id: "owner1", channel_id: "chan1", self_stream: true },
+            { user_id: "viewer", channel_id: "chan1" }, { user_id: "other", channel_id: "chan2" }] } });
+    let online = true;
+    let change = () => {};
+    const { base, wsUrl } = await startRelay(t, { discord: {
+        configured: true, clientId: "12345678", botReady: () => online,
+        verifyUser: async token => ({ id: token.split(".")[0]!, username: "Sam" }),
+        lobbyFor: id => directory.lobbyFor(id), onChange: fn => { change = fn; }, close: async () => {}
+    } });
+    const poll = async (id: string) => (await post(base, "/api/discord/lobby", {},
+        { authorization: "Bearer " + id + "." + "t".repeat(24), "x-lookhere-lobby": "1" })).json;
+    const key = "vc1_zKY9v_WZ5NeEUFISvVSkRQ";
+    const request = (grant: string, join = true) => post(base, "/api/sessions" + (join ? "/join" : ""),
+        { discoveryKey: key }, { authorization: "Bearer " + grant });
+    const host = await poll("owner1");
+    const viewer = await poll("viewer");
+    assert.equal((await request(viewer.viewerGrant, false)).status, 403);
+    assert.equal((await request(viewer.viewerGrant)).status, 404);
+    const created = await request(host.hostGrant, false);
+    assert.equal(created.status, 201);
+    assert.equal((await request(host.hostGrant, false)).status, 403);
+    const sessionId = created.json.sessionId;
+    const h = await Client.authed(wsUrl, { role: "host", sessionId, token: created.json.hostToken });
+    assert.equal((await request((await poll("other")).viewerGrant)).status, 403);
+    assert.equal((await post(base, "/api/sessions/join", { discoveryKey: key })).status, 403);
+    const joined = await request(viewer.viewerGrant);
+    assert.equal(joined.status, 200);
+    assert.equal((await request(viewer.viewerGrant)).status, 403);
+    const v = await Client.authed(wsUrl, { role: "viewer", sessionId, token: joined.json.viewerToken });
+    const stale = await poll("viewer");
+    directory.apply({ t: "VOICE_STATE_UPDATE", d: { guild_id: "guild9", user_id: "viewer", channel_id: "chan2" } });
+    change();
+    assert.equal((await v.waitClosed()).reason, "voice_left");
+    assert.equal((await request(stale.viewerGrant)).status, 403);
+    assert.equal((await poll("viewer")).lobby.channelId, "chan2");
+    assert.equal((await fetch(base + "/ready")).status, 200);
+    online = false;
+    change();
+    assert.equal((await h.waitClosed()).reason, "voice_ended");
+    assert.equal((await fetch(base + "/ready")).status, 503);
+    assert.equal((await fetch(base + "/health")).status, 200);
+    assert.equal((await poll("viewer")).lobby, null);
+    assert.equal((await post(base, "/api/sessions", { discoveryKey: "ABCDEFGHJKLMNPQR" })).status, 201);
+});
+
+test("gateway identifies, detects a missing heartbeat ACK and resumes with replayed voice state", async t => {
+    const gateway = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+    await new Promise<void>(resolve => gateway.once("listening", resolve));
+    const address = gateway.address();
+    assert.ok(address && typeof address === "object");
+    const bot = new DiscordBot({ token: "fixture", gatewayUrl: "ws://127.0.0.1:" + address.port });
+    t.after(() => { bot.close(); for (const ws of gateway.clients) ws.terminate(); gateway.close(); });
+    let connections = 0;
+    gateway.on("connection", ws => {
+        connections++;
+        const send = (payload: unknown) => ws.send(JSON.stringify(payload));
+        send({ op: 10, d: { heartbeat_interval: 1000 } });
+        ws.on("message", raw => {
+            const msg = JSON.parse(raw.toString());
+            if (msg.op === 2) {
+                assert.equal(msg.d.intents, 129);
+                send({ op: 0, s: 1, t: "READY", d: { session_id: "abc" } });
+                send({ op: 0, s: 2, t: "GUILD_CREATE", d: { id: "g", channels: [{ id: "a", type: 2 }, { id: "b", type: 2 }],
+                    voice_states: [{ user_id: "u", channel_id: "a" }] } });
+            } else if (msg.op === 6) {
+                assert.equal(msg.d.seq, 2);
+                send({ op: 0, s: 3, t: "VOICE_STATE_UPDATE", d: { guild_id: "g", user_id: "u", channel_id: "b" } });
+                send({ op: 0, s: 4, t: "RESUMED", d: {} });
+            } else if (msg.op === 1 && connections > 1) send({ op: 11 });
+        });
+    });
+    bot.start();
+    for (let i = 0; i < 100 && !(connections > 1 && bot.isReady); i++) await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(connections, 2);
+    assert.equal(bot.isReady, true);
+    assert.equal(bot.directory.lobbyFor("u")?.channelId, "b");
 });

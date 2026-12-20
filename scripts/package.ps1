@@ -16,6 +16,10 @@ if (!$SkipBuild) {
     dotnet publish desktop -c Release -r win-x64 --self-contained -o release/launcher
     if ($LASTEXITCODE) {throw "Launcher build failed"}
 }
+# Windows PowerShell can inherit only the PowerShell 7 module paths via npm.
+if ($PSVersionTable.PSEdition -eq "Desktop" -and !(Get-Command Get-FileHash -ErrorAction SilentlyContinue)) {
+    Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Utility"
+}
 function Get-Digest($path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash.ToLowerInvariant() }
 function Write-Utf8($path,$value) { [IO.File]::WriteAllText((Join-Path $PWD $path), $value, [Text.UTF8Encoding]::new($false)) }
 $cli="release/VencordInstallerCli.exe"

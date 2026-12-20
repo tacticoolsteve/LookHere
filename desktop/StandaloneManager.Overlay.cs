@@ -185,10 +185,29 @@ internal sealed partial class StandaloneManager
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardInput = true,
+                RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 WorkingDirectory = Install.Root
             };
             var process = new Process { StartInfo = info };
+            // The overlay owns the only viewer socket. A second connection with
+            // the same token would evict it. Only status flags cross this pipe.
+            var viewer = _viewer;
+            int generation = _viewerGen;
+            process.OutputDataReceived += (_, e) =>
+            {
+                if (viewer == null || e.Data is not { Length: > 0 and <= 256 } line) return;
+                Post(() =>
+                {
+                    if (_overlayProcess != process || _overlayStopping == process) return;
+                    if (line == "disconnected") OnViewerSocketError(generation, viewer);
+                    else
+                    {
+                        var flags = InspectViewerMessage(line);
+                        OnViewerMessage(generation, viewer, flags.Ready, flags.Ended, flags.CanPoint, flags.CodeRequired);
+                    }
+                });
+            };
             process.ErrorDataReceived += (_, e) => { if (!string.IsNullOrEmpty(e.Data)) Install.Log("overlay: " + e.Data); };
             if (!process.Start())
             {
@@ -197,6 +216,7 @@ internal sealed partial class StandaloneManager
                 return;
             }
             process.BeginErrorReadLine();
+            process.BeginOutputReadLine();
             _overlayProcess = process;
             _overlayPayloadSent = payload;
             _overlayStopping = null;
@@ -337,7 +357,6 @@ internal sealed partial class StandaloneManager
         if (viewer != null)
         {
             viewer.Stopped = true;
-            viewer.CloseSocket();
         }
         var process = _overlayProcess;
         _overlayProcess = null;

@@ -182,9 +182,13 @@ internal sealed class DiscordAuth
         {
             throw;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
         {
-            Install.Log("Discord token refresh failed: " + ex.Message);
+            throw new RelayException(503, "discord_unavailable");
+        }
+        catch (Exception)
+        {
+            Install.Log("Discord token refresh rejected");
             if (generation == _generation) SignOut();
             return null;
         }
@@ -200,6 +204,7 @@ internal sealed class DiscordAuth
         using var request = new HttpRequestMessage(HttpMethod.Post, Standalone.TokenEndpoint) { Content = new FormUrlEncodedContent(form) };
         using var response = await Http.SendAsync(request, ct);
         string text = await response.Content.ReadAsStringAsync(ct);
+        if ((int)response.StatusCode >= 500 || (int)response.StatusCode == 429) throw new HttpRequestException();
         if (!response.IsSuccessStatusCode)
             throw new InvalidOperationException("Discord token request failed (" + (int)response.StatusCode + ").");
         using var doc = JsonDocument.Parse(text);
@@ -287,7 +292,7 @@ internal sealed class DiscordAuth
                 string requestLine = received.ToString().Split("\r\n")[0];
                 string[] parts = requestLine.Split(' ');
                 string target = parts.Length >= 2 ? parts[1] : "";
-                if (!target.StartsWith("/callback", StringComparison.Ordinal))
+                if (parts[0] != "GET" || !target.StartsWith("/callback?", StringComparison.Ordinal))
                 {
                     await RespondAsync(stream, 404, "Not found", "");
                     continue;

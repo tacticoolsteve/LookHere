@@ -30,6 +30,7 @@ internal static class RelayApi
     private static async Task<(int Status, JsonNode? Json)> Request(HttpMethod method, string path, JsonObject? body, string? bearer, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(method, Relay.Origin + path);
+        if (path == "/api/discord/lobby") request.Headers.Add("X-LookHere-Lobby", "1");
         if (body != null)
             request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
         if (bearer != null)
@@ -64,6 +65,7 @@ internal static class RelayApi
         string code = json?["error"]?.ToString() ?? "http_" + status;
         string message = code switch
         {
+            "membership_required" => "Refreshing voice channel access…",
             "session_not_found" => "No live stream uses that lobby code yet.",
             "session_exists" => "A LookHere session already exists for this stream.",
             "invalid_code" => "The invite code is not correct.",
@@ -102,14 +104,14 @@ internal static class RelayApi
         return new DiscordConfigInfo(configured, configured ? clientId : null, json?["botReady"]?.GetValue<bool>() == true);
     }
 
-    public static async Task<SessionCreated> CreateSession(string discoveryKey, bool enabled, string access, CancellationToken ct)
+    public static async Task<SessionCreated> CreateSession(string discoveryKey, bool enabled, string access, CancellationToken ct, string? grant = null)
     {
         var body = new JsonObject
         {
             ["discoveryKey"] = discoveryKey,
             ["config"] = new JsonObject { ["enabled"] = enabled, ["access"] = access, ["maxPointers"] = 8, ["cursorTimeoutMs"] = 2500 }
         };
-        var (status, json) = await Request(HttpMethod.Post, "/api/sessions", body, null, ct);
+        var (status, json) = await Request(HttpMethod.Post, "/api/sessions", body, grant, ct);
         if (status != 201) throw Failure(status, json);
         string sessionId = json?["sessionId"]?.ToString() ?? throw new RelayException(502, "invalid_response");
         string hostToken = json?["hostToken"]?.ToString() ?? throw new RelayException(502, "invalid_response");
@@ -123,11 +125,11 @@ internal static class RelayApi
         return new SessionCreated(sessionId, hostToken, overlayToken, joinCode, Relay.WebSocketUrl, sessionEnabled, accessMode);
     }
 
-    public static async Task<SessionJoined> JoinSession(string discoveryKey, string name, string? code, CancellationToken ct)
+    public static async Task<SessionJoined> JoinSession(string discoveryKey, string name, string? code, CancellationToken ct, string? grant = null)
     {
         var body = new JsonObject { ["discoveryKey"] = discoveryKey, ["name"] = name };
         if (!string.IsNullOrWhiteSpace(code)) body["code"] = code.Trim();
-        var (status, json) = await Request(HttpMethod.Post, "/api/sessions/join", body, null, ct);
+        var (status, json) = await Request(HttpMethod.Post, "/api/sessions/join", body, grant, ct);
         if (status != 200) throw Failure(status, json);
         string sessionId = json?["sessionId"]?.ToString() ?? throw new RelayException(502, "invalid_response");
         string viewerToken = json?["viewerToken"]?.ToString() ?? throw new RelayException(502, "invalid_response");
@@ -156,7 +158,8 @@ internal static class RelayApi
         if (!configured) return new LobbyResult(false, false, null, null, null);
         string? userId = json?["user"]?["id"]?.ToString();
         string? userName = json?["user"]?["username"]?.ToString();
-        return new LobbyResult(true, botReady, userId, userName, ParseLobby(json?["lobby"]));
+        return new LobbyResult(true, botReady, userId, userName, ParseLobby(json?["lobby"]),
+            json?["hostGrant"]?.ToString(), json?["viewerGrant"]?.ToString());
     }
 
     internal static LobbyInfo? ParseLobby(JsonNode? node)

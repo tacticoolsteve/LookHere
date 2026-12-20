@@ -31,6 +31,10 @@ internal sealed class ViewerOverlayForm : Form
     [DllImport("user32.dll")]
     private static extern nint GetForegroundWindow();
     [DllImport("user32.dll")]
+    private static extern nint WindowFromPoint(NativeMethods.POINT point);
+    [DllImport("user32.dll")]
+    private static extern nint GetAncestor(nint hwnd, uint flags);
+    [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
 
     private readonly StartupPayload _payload;
@@ -309,9 +313,16 @@ internal sealed class ViewerOverlayForm : Form
         }
     }
 
+    private static void ReportStatus(string line)
+    {
+        try { Console.Out.WriteLine(line); }
+        catch (IOException) { /* Parent closed the pipe. */ }
+    }
+
     private void OnSocketDisconnected()
     {
         if (_exitRequested) return;
+        ReportStatus("disconnected");
         _ready = false;
         _canPoint = false;
         _shown = false;
@@ -412,6 +423,14 @@ internal sealed class ViewerOverlayForm : Form
             if (root.ValueKind != JsonValueKind.Object) return;
             string? type = root.TryGetProperty("t", out var typeEl) && typeEl.ValueKind == JsonValueKind.String ? typeEl.GetString() : null;
 
+            if (type is "ready" or "state" or "end")
+            {
+                ReportStatus(JsonSerializer.Serialize(new {
+                    t = type,
+                    canPoint = root.TryGetProperty("canPoint", out var cp) && cp.ValueKind == JsonValueKind.True,
+                    codeRequired = root.TryGetProperty("codeRequired", out var cr) && cr.ValueKind == JsonValueKind.True
+                }));
+            }
             switch (type)
             {
                 case "ready":
@@ -600,13 +619,13 @@ internal sealed class ViewerOverlayForm : Form
     // Local mouse and hotkey tracking
     // ---------------------------------------------------------------------------------------------
 
-    private bool DiscordInForeground()
+    private bool DiscordInForeground(NativeMethods.POINT point)
     {
         if (!_viewer.RequireDiscordFocus) return true;
         try
         {
             var hwnd = GetForegroundWindow();
-            if (hwnd == 0) return false;
+            if (hwnd == 0 || GetAncestor(WindowFromPoint(point), 2) != hwnd) return false;
             GetWindowThreadProcessId(hwnd, out uint pid);
             if (pid == 0) return false;
             long now = _clock.ElapsedMilliseconds;
@@ -650,7 +669,7 @@ internal sealed class ViewerOverlayForm : Form
         }
 
         if (!keyDown) _suspended = false;
-        bool active = keyDown && inside && _ready && _canPoint && !_suspended && DiscordInForeground();
+        bool active = keyDown && inside && _ready && _canPoint && !_suspended && DiscordInForeground(pt);
         bool mouseDown = (GetAsyncKeyState(VkLButton) & 0x8000) != 0;
         long now = Environment.TickCount64;
         bool changed = false;
