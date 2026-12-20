@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -12,7 +13,7 @@ const shareDir = join(rootDir, "scripts", "share");
 const releaseDir = join(rootDir, "release");
 const stagingDir = join(releaseDir, ".staging");
 const cacheDir = join(releaseDir, ".cache");
-const installerUrl = "https://github.com/Vencord/Installer/releases/latest/download/VencordInstallerCli.exe";
+const installerUrl = "https://github.com/Vencord/Installer/releases/download/v1.5.3/VencordInstallerCli.exe";
 
 // Vencord's Discord desktop runtime files. Source maps and the desktop-client bundles are not needed.
 const RUNTIME_FILES = ["patcher.js", "preload.js", "renderer.js", "renderer.css"];
@@ -133,34 +134,12 @@ function sizeMb(path) {
     return `${(statSync(path).size / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function relayUrlFromArgs() {
-    const args = process.argv.slice(2);
-    let raw = process.env.LOOKHERE_RELAY_URL ?? "";
-    for (let i = 0; i < args.length; i++) {
-        if (args[i] === "--relay-url") raw = args[i + 1] ?? "";
-        else if (args[i].startsWith("--relay-url=")) raw = args[i].slice("--relay-url=".length);
-        else if (args[i] === "--help" || args[i] === "-h") {
-            console.log("Usage: node scripts/build-share.mjs [--relay-url https://your-relay.example.com]");
-            process.exit(0);
-        }
-    }
-    raw = raw.trim();
-    if (!raw) return null;
-    let url;
-    try {
-        url = new URL(raw);
-    } catch {
-        fail("--relay-url must be a valid http:// or https:// URL.");
-    }
-    if (url.protocol !== "http:" && url.protocol !== "https:") fail("--relay-url must start with http:// or https://.");
-    if (url.username || url.password) fail("--relay-url must not contain credentials.");
-    return url.toString().replace(/\/+$/, "");
-}
-
-const relayUrl = relayUrlFromArgs();
+const relayUrl = JSON.parse(readFileSync(join(rootDir, "plugin", "production.json"), "utf8")).origin;
 
 checkBuild();
 const installerPath = await ensureInstaller();
+if (createHash("sha256").update(readFileSync(installerPath)).digest("hex") !== "5f980c10aaee7983843dbdc540c2d2a45bb6a266f9683635ce538bc9a9190643")
+    fail("Invalid Vencord installer digest.");
 
 rmSync(stagingDir, { recursive: true, force: true });
 mkdirSync(releaseDir, { recursive: true });

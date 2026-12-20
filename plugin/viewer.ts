@@ -212,7 +212,7 @@ class ViewerManager {
         const body: Record<string, unknown> = { discoveryKey: this.stream.discoveryKey, name };
         if (code) body.code = code;
 
-        void relayRequest<JoinSessionResponse>(settings.store.relayUrl, "/api/sessions/join", body).then(joined => {
+        void relayRequest<JoinSessionResponse>("/api/sessions/join", body).then(joined => {
             if (gen !== this.streamGen || conn !== this.connGen || !this.active) return;
             this.sessionId = joined.sessionId;
             this.viewerToken = joined.viewerToken;
@@ -516,7 +516,7 @@ class ViewerManager {
         this.publish();
 
         try {
-            const joined = await relayRequest<JoinSessionResponse>(settings.store.relayUrl, "/api/sessions/join", {
+            const joined = await relayRequest<JoinSessionResponse>("/api/sessions/join", {
                 discoveryKey: this.stream.discoveryKey,
                 name: currentDisplayName(),
                 code: `${compact.slice(0, 4)}-${compact.slice(4)}`

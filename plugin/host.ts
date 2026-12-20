@@ -124,8 +124,8 @@ class HostManager {
 
     /** Called by the runtime whenever the local user starts or stops a stream. */
     sync(stream: StreamIdentity, target: StreamTargetInfo): void {
-        const targetChanged = this.target.pid !== target.pid || this.target.sourceName !== target.sourceName;
-        this.target = { pid: target.pid, sourceName: target.sourceName };
+        const targetChanged = JSON.stringify(this.target) !== JSON.stringify(target);
+        this.target = target;
 
         if (this.active && this.streamKey === stream.key) {
             if (targetChanged && this.overlayActive) this.relaunchOverlay();
@@ -164,9 +164,9 @@ class HostManager {
         this.error = null;
         this.publish();
 
-        const config = this.defaultsFromSettings();
+        const config = isRestart ? this.config : this.defaultsFromSettings();
         this.config = config;
-        void relayRequest<CreateSessionResponse>(settings.store.relayUrl, "/api/sessions", {
+        void relayRequest<CreateSessionResponse>("/api/sessions", {
             discoveryKey: this.discoveryKey,
             config
         }).then(created => {
@@ -348,7 +348,13 @@ class HostManager {
         remoteStore.clearPointers();
         this.pointingCount = 0;
 
-        if (info.code === 4004) {
+        if (info.code === 4001 && info.reason === "replaced") {
+            this.stopOverlayProcess();
+            this.overlayActive = false;
+            this.fail("LookHere is connected in another window.");
+            return;
+        }
+        if (info.code === 4004 || info.code === 4001) {
             // The relay ended the session (timeout, deploy, restart). Create a fresh one while the stream is live.
             this.stopOverlayProcess();
             this.overlayActive = false;
@@ -411,11 +417,18 @@ class HostManager {
 
     private overlayPayload(): string {
         const monitor = Number(settings.store.overlayMonitor);
+        // Pass capture metadata only to the local helper.
         return JSON.stringify({
             wsUrl: this.wsUrl,
             sessionId: this.sessionId,
             overlayToken: this.overlayToken,
             monitor: Number.isFinite(monitor) ? monitor : 1,
+            sourceId: this.target.sourceId,
+            captureMode: settings.store.captureMode,
+            region: settings.store.region,
+            scale: settings.store.scale,
+            dot: settings.store.dot,
+            showNames: settings.store.showNames,
             pid: this.target.pid,
             windowTitle: this.target.sourceName ?? "",
             exePath: settings.store.overlayPath ?? ""
@@ -493,6 +506,7 @@ class HostManager {
         const auto = settings.store.autoLaunchOverlay;
         if (this.lastAutoOverlaySetting !== auto) {
             this.lastAutoOverlaySetting = auto;
+            this.overlayDesired = auto;
             if (auto && this.status === "connected" && !this.overlayActive) {
                 this.overlayDesired = true;
                 this.launchOverlay();

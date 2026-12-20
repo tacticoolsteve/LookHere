@@ -1,7 +1,7 @@
 import { Logger } from "@utils/Logger";
 import type { PluginNative } from "@utils/types";
 
-import { normalizeRelayUrl } from "./protocol";
+import { DEFAULT_RELAY_URL, SOCKET_URL } from "./protocol";
 
 const logger = new Logger("LookHere");
 
@@ -24,8 +24,8 @@ export function resetRelayPreparationCache(): void {
 }
 
 /** Adds the relay origin to Vencord's desktop CSP so fetch and WebSocket are allowed. */
-export async function ensureRelayPrepared(rawRelayUrl: string): Promise<string> {
-    const base = normalizeRelayUrl(rawRelayUrl);
+export async function ensureRelayPrepared(): Promise<string> {
+    const base = DEFAULT_RELAY_URL;
     if (preparedRelays.has(base)) return base;
 
     if (LookHereNative?.prepareRelay) {
@@ -44,10 +44,10 @@ interface RequestOptions {
     signal?: AbortSignal;
 }
 
-export async function relayRequest<T>(rawRelayUrl: string, path: string, body: Record<string, unknown>, options: RequestOptions = {}): Promise<T> {
-    const base = await ensureRelayPrepared(rawRelayUrl);
+export async function relayRequest<T>(path: string, body: Record<string, unknown>, options: RequestOptions = {}): Promise<T> {
+    const base = await ensureRelayPrepared();
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 8000);
+    const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 65000);
     const onAbort = () => controller.abort();
     options.signal?.addEventListener("abort", onAbort, { once: true });
 
@@ -55,7 +55,7 @@ export async function relayRequest<T>(rawRelayUrl: string, path: string, body: R
         let response: Response;
         try {
             response = await fetch(base + path, {
-                method: "POST",
+                method: "POST", redirect: "error", credentials: "omit", referrerPolicy: "no-referrer",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(body),
                 signal: controller.signal
@@ -75,6 +75,10 @@ export async function relayRequest<T>(rawRelayUrl: string, path: string, body: R
             const code = typeof payload?.error === "string" ? payload.error : `http_${response.status}`;
             throw new RelayHttpError(response.status, code, code);
         }
+        if (!payload || typeof payload.sessionId !== "string" || !payload.config)
+            throw new RelayHttpError(502, "invalid_response");
+        // Never send session tokens to a server-selected origin, even on stale-session cleanup.
+        payload.wsUrl = SOCKET_URL;
         return payload as T;
     } finally {
         clearTimeout(timeout);

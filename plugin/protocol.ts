@@ -1,7 +1,10 @@
-export const LOOKHERE_VERSION = "0.1.0";
+import relay from "./production.json";
+
+export const LOOKHERE_VERSION = "0.2.0";
 export const PROTOCOL_VERSION = 1;
-export const DEFAULT_RELAY_URL = "http://127.0.0.1:8787";
-export const INTERPOLATION_DELAY_MS = 90;
+export const DEFAULT_RELAY_URL = relay.origin;
+export const SOCKET_URL = relay.origin.replace(/^http/, "ws") + relay.route;
+export const INTERPOLATION_DELAY_MS = 50;
 
 export type AccessMode = "open" | "code" | "locked";
 
@@ -123,6 +126,7 @@ export function validateWebSocketUrl(raw: string): string {
         throw new Error("Relay returned a non-WebSocket URL.");
     }
     if (url.username || url.password) throw new Error("Relay WebSocket URL must not contain credentials.");
+    if (url.href !== SOCKET_URL) throw new Error("Unexpected relay destination.");
     return url.toString();
 }
 

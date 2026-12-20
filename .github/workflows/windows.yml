@@ -1,0 +1,47 @@
+name: Windows release packages
+on:
+  push:
+    branches: [main, 'codex/**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Test plugin and relay
+        run: |
+          npm ci
+          npm --prefix server ci
+          npm test
+      - name: Build packages and verify installer payload
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --yes --no-progress
+          }
+          ./scripts/package.ps1 -TestSetup
+      - name: Test Windows integration and video rendering
+        run: |
+          dotnet run --project tests/windows
+          if ($LASTEXITCODE) { throw "Windows tests failed" }
+          npm run test:video
+          if ($LASTEXITCODE) { throw "Video tests failed" }
+          Push-Location .vencord-ref
+          node node_modules/typescript/bin/tsc --noEmit --skipLibCheck
+          Pop-Location
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LookHere-win-x64
+          path: release/assets/*
+          compression-level: 0
+          if-no-files-found: error

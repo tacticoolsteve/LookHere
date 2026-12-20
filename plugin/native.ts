@@ -1,12 +1,11 @@
 import { ConnectSrc, CspPolicies } from "@main/csp";
-import { RendererSettings } from "@main/settings";
+import { DEFAULT_RELAY_URL, SOCKET_URL } from "./protocol";
 import { spawn, type ChildProcess } from "child_process";
-import { app, type IpcMainInvokeEvent } from "electron";
+import { app, desktopCapturer, screen, type IpcMainInvokeEvent } from "electron";
 import { closeSync, existsSync, mkdirSync, openSync, statSync, writeFileSync } from "fs";
 import { basename, dirname, isAbsolute, join } from "path";
 
 const OVERLAY_EXE_NAME = "LookHereOverlay.exe";
-const DEFAULT_LOCAL_RELAY = "http://127.0.0.1:8787";
 const SESSION_ID_RE = /^[A-Za-z0-9_-]{8,128}$/;
 const TOKEN_RE = /^[A-Za-z0-9_-]{20,128}$/;
 const HOST_RE = /^(\[[0-9a-f:.]+\]|[a-z0-9]([a-z0-9.-]*[a-z0-9])?)(:\d{1,5})?$/i;
@@ -53,16 +52,11 @@ function registerRelayCsp(rawUrl: string): boolean {
     return true;
 }
 
-// Vencord builds the page CSP from CspPolicies before Discord's window loads, so the saved relay
-// must be registered at main-process startup. Changing the relay URL needs a Discord restart to
-// take effect; the IPC below also registers the origin for later loads.
-try {
-    const savedRelay = (RendererSettings.plain as any)?.plugins?.LookHere?.relayUrl;
-    registerRelayCsp(typeof savedRelay === "string" && savedRelay.trim() ? savedRelay : DEFAULT_LOCAL_RELAY);
-} catch { /* settings may not be readable yet; prepareRelay still registers on demand */ }
+// Register the production origin before Discord constructs its CSP.
+registerRelayCsp(DEFAULT_RELAY_URL);
 
 export async function prepareRelay(_: IpcMainInvokeEvent, rawUrl: string): Promise<boolean> {
-    if (!registerRelayCsp(rawUrl)) throw new Error("Invalid relay URL.");
+    if (rawUrl !== DEFAULT_RELAY_URL || !registerRelayCsp(rawUrl)) throw new Error("Invalid relay URL.");
     return true;
 }
 
@@ -205,6 +199,12 @@ interface OverlayLaunchPayload {
     pid: number | null;
     windowTitle: string;
     exePath?: string;
+    sourceId?: string;
+    region?: Electron.Rectangle;
+    hwnd: number;
+    showNames: boolean;
+    scale: number;
+    dot: boolean;
 }
 
 function parseLaunchPayload(raw: unknown): OverlayLaunchPayload {
@@ -223,6 +223,7 @@ function parseLaunchPayload(raw: unknown): OverlayLaunchPayload {
     } catch {
         throw new Error("Invalid overlay relay URL.");
     }
+    if (ws.href !== SOCKET_URL) throw new Error("Unexpected overlay destination.");
     if (ws.protocol !== "ws:" && ws.protocol !== "wss:") throw new Error("Overlay relay URL must use ws or wss.");
     if (ws.username || ws.password) throw new Error("Overlay relay URL must not contain credentials.");
     if (!HOST_RE.test(ws.host)) throw new Error("Overlay relay URL has an unsupported host.");
@@ -236,12 +237,23 @@ function parseLaunchPayload(raw: unknown): OverlayLaunchPayload {
         ? data.windowTitle.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 200)
         : "";
 
+    const auto = !data.captureMode || data.captureMode === "auto";
+    const sourceId = auto && typeof data.sourceId === "string" ? data.sourceId : "";
+    const hwnd = Number(/^window:(\d+):\d+$/.exec(sourceId)?.[1] ?? 0);
+    const region = data.captureMode === "region" ? JSON.parse(data.region) : undefined;
+    if (data.captureMode === "region" && (!region || ![region.x, region.y, region.width, region.height].every(Number.isInteger)
+        || region.width < 1 || region.height < 1)) throw new Error("Select a valid capture region in LookHere.");
+
     return {
+        sourceId, hwnd, region,
+        showNames: data.showNames !== false,
+        scale: Number.isFinite(data.scale) ? Math.max(0.6, Math.min(2, data.scale)) : 1,
+        dot: data.dot === true,
         wsUrl: ws.toString(),
         sessionId: data.sessionId,
         overlayToken: data.overlayToken,
         monitor: data.monitor,
-        pid: data.pid ?? null,
+        pid: auto && !sourceId.startsWith("screen:") ? data.pid ?? null : null,
         windowTitle,
         exePath: typeof data.exePath === "string" ? data.exePath : ""
     };
@@ -265,6 +277,15 @@ function launchOverlayInner(rawPayload: unknown): Promise<OverlayLaunchResult> {
             return { ok: false, error: overlayLastError };
         }
 
+        if (payload.sourceId?.startsWith("screen:")) {
+            try {
+                // Request identifiers only. Never capture thumbnails or send display metadata to the relay.
+                const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 0, height: 0 } });
+                const id = sources.find(s => s.id === payload.sourceId)?.display_id;
+                const display = screen.getAllDisplays().find(d => String(d.id) === id);
+                if (display) payload.region = screen.dipToScreenRect(null, display.bounds);
+            } catch { /* use selected fallback monitor */ }
+        }
         const resolved = resolveOverlayExe(payload.exePath);
         if (!resolved.path) {
             overlayLastError = resolved.explicitProblem

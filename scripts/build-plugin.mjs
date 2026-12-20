@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { installPluginSource, resolveVencordDir } from "./lib.mjs";
 
@@ -24,7 +24,12 @@ if (process.argv.includes("--help") || process.argv.includes("-h")) {
 try {
     const vencordDir = resolveVencordDir(readArg("--vencord"));
     console.log(`Vencord checkout: ${vencordDir}`);
-    installPluginSource(vencordDir);
+    const target = installPluginSource(vencordDir);
+    if (process.argv.includes("--dev") && process.env.LOOKHERE_RELAY_URL) {
+        const { origin, protocol } = new URL(process.env.LOOKHERE_RELAY_URL);
+        if (!["https:", "http:"].includes(protocol)) throw Error("Invalid development relay");
+        writeFileSync(join(target, "production.json"), JSON.stringify({ origin, route: "/ws" }));
+    }
 
     if (!existsSync(join(vencordDir, "node_modules"))) {
         const pkg = JSON.parse(readFileSync(join(vencordDir, "package.json"), "utf8"));
@@ -46,6 +51,7 @@ try {
     console.log(`Building Vencord${dev ? " (dev mode)" : ""}...`);
     const buildArgs = ["--require=./scripts/suppressExperimentalWarnings.js", "scripts/build/build.mjs"];
     if (dev) buildArgs.push("--dev");
+    if (process.argv.includes("--package")) buildArgs.push("--disable-updater");
     run(process.execPath, buildArgs, vencordDir);
 
     const renderer = join(vencordDir, "dist", "renderer.js");

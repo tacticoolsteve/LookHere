@@ -12,6 +12,12 @@ internal sealed class StartupPayload
     public int? Pid { get; init; }
     public string WindowTitle { get; init; } = "";
 
+    public long Hwnd { get; init; }
+    public Rectangle? Region { get; init; }
+    public bool ShowNames { get; init; } = true;
+    public float Scale { get; init; } = 1;
+    public bool Dot { get; init; }
+
     public static StartupPayload Parse(string json)
     {
         using var doc = JsonDocument.Parse(json);
@@ -27,6 +33,9 @@ internal sealed class StartupPayload
         if (!Uri.TryCreate(wsUrl, UriKind.Absolute, out var uri) || (uri.Scheme != "ws" && uri.Scheme != "wss"))
             throw new FormatException("wsUrl must be a ws:// or wss:// URL.");
 
+#if !DEBUG
+        if (wsUrl != Relay.WebSocketUrl) throw new FormatException("Unexpected relay.");
+#endif
         if (sessionId.Length is < 8 or > 128 || token.Length is < 20 or > 128)
             throw new FormatException("Invalid session or token length.");
 
@@ -42,12 +51,23 @@ internal sealed class StartupPayload
         if (root.TryGetProperty("windowTitle", out var titleEl) && titleEl.ValueKind == JsonValueKind.String)
             title = titleEl.GetString() ?? "";
 
+        Rectangle? region = null;
+        if (root.TryGetProperty("region", out var area) && area.ValueKind == JsonValueKind.Object)
+            region = CaptureArea.Valid(new Rectangle(area.GetProperty("x").GetInt32(), area.GetProperty("y").GetInt32(),
+                area.GetProperty("width").GetInt32(), area.GetProperty("height").GetInt32()))
+                ?? throw new FormatException("Invalid capture area.");
+
         return new StartupPayload
         {
             WsUrl = uri.ToString(),
             SessionId = sessionId,
             OverlayToken = token,
             Monitor = monitor,
+            Hwnd = root.TryGetProperty("hwnd", out var hwnd) && hwnd.TryGetInt64(out long h) ? h : 0,
+            Region = region,
+            ShowNames = !root.TryGetProperty("showNames", out var names) || names.GetBoolean(),
+            Scale = root.TryGetProperty("scale", out var scale) ? Math.Clamp(scale.GetSingle(), 0.6f, 2f) : 1f,
+            Dot = root.TryGetProperty("dot", out var dot) && dot.GetBoolean(),
             Pid = pid,
             WindowTitle = title
         };

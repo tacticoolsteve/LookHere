@@ -635,7 +635,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
 
     function handleMessage(ws: WebSocket, raw: RawData): void {
         const state = sockets.get(ws);
-        if (!state) return;
+        if (!state || ws.readyState !== WebSocket.OPEN) return;
         const now = Date.now();
         if (!takeToken(state.bucket, now)) {
             closeSocket(ws, 4002, "rate_limited");
@@ -709,7 +709,8 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         }, opts.authTimeoutMs);
         state.authTimer.unref?.();
 
-        ws.on("message", data => {
+        ws.on("message", (data, binary) => {
+            if (binary) { closeSocket(ws, 1003, "text_only"); return; }
             try {
                 handleMessage(ws, data);
             } catch (error) {

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 
 import {
+    SOCKET_URL,
     isAccessMode,
     normalizeRelayUrl,
     paletteColorFor,
@@ -20,7 +21,9 @@ test("relay URL helpers normalize valid URLs and reject unsafe input", () => {
     assert.throws(() => normalizeRelayUrl("https://user:pass@example.com"));
     assert.throws(() => normalizeRelayUrl("not a url"));
 
-    assert.equal(validateWebSocketUrl("wss://relay.example/ws"), "wss://relay.example/ws");
+    assert.equal(validateWebSocketUrl(SOCKET_URL), SOCKET_URL);
+    assert.throws(() => validateWebSocketUrl("wss://relay.example/ws"));
+    assert.throws(() => validateWebSocketUrl(SOCKET_URL.replace("wss:", "ws:")));
     assert.throws(() => validateWebSocketUrl("https://relay.example/ws"));
     assert.throws(() => validateWebSocketUrl("wss://user:pass@relay.example/ws"));
 });

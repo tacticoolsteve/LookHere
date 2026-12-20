@@ -18,11 +18,24 @@ function AltHotkeySetting(props: PluginSettingComponentProps) {
 
 export const settings = definePluginSettings({
     relayUrl: {
-        type: OptionType.STRING,
-        description: "LookHere relay URL. Use your Render URL (https://...) or the local relay. Restart Discord after changing it so Vencord allows the new relay origin.",
-        default: DEFAULT_RELAY_URL,
-        placeholder: "https://your-lookhere-relay.onrender.com",
-        onChange: requestRuntimeResync
+        type: OptionType.STRING, default: DEFAULT_RELAY_URL, hidden: true,
+        description: "Managed relay"
+    },
+    captureMode: {
+        type: OptionType.STRING, default: "auto", hidden: true, description: "Launcher capture selection"
+    },
+    region: {
+        type: OptionType.STRING, default: "", hidden: true, description: "Physical screen rectangle"
+    },
+    showNames: {
+        type: OptionType.BOOLEAN, default: true, description: "Show viewer names on pointers."
+    },
+    dot: {
+        type: OptionType.BOOLEAN, default: false, description: "Use dots instead of arrows."
+    },
+    scale: {
+        type: OptionType.SLIDER, default: 1, markers: [0.75, 1, 1.25, 1.5, 2], stickToMarkers: true,
+        description: "Pointer size multiplier."
     },
     holdHotkey: {
         type: OptionType.COMPONENT,
@@ -76,7 +89,7 @@ export const settings = definePluginSettings({
     autoLaunchOverlay: {
         type: OptionType.BOOLEAN,
         description: "Windows only: show remote pointers over your shared screen or app with the desktop overlay.",
-        default: false,
+        default: true,
         onChange: requestRuntimeResync
     },
     overlayMonitor: {
@@ -99,10 +112,6 @@ export const settings = definePluginSettings({
         description: "Optional full path to LookHereOverlay.exe. Leave empty to use the installed location.",
         default: "",
         placeholder: "%LOCALAPPDATA%\\LookHere\\LookHereOverlay.exe"
-    }
-}, {
-    relayUrl: {
-        isValid: value => /^https?:\/\/[^\s]+$/i.test(value.trim()) || "Enter an http:// or https:// URL."
     }
 });
 

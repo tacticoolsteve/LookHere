@@ -17,3 +17,7 @@ research/
 Thumbs.db
 .vscode/
 .idea/
+desktop/bin/
+desktop/obj/
+tests/windows/bin/
+tests/windows/obj/

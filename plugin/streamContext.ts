@@ -16,6 +16,7 @@ export interface StreamIdentity extends StreamRef {
 export interface StreamTargetInfo {
     pid: number | null;
     sourceName: string | null;
+    sourceId?: string;
 }
 
 export function toBase64Url(bytes: Uint8Array): string {
@@ -83,7 +84,14 @@ export function getViewerStreamRef(): StreamRef | null {
                 if (owner) selectedOwner = String(owner);
             } catch { /* optional store */ }
 
-            const picked = (selectedOwner && candidates.find(s => String(s.ownerId) === selectedOwner)) || candidates[0]!;
+            const watched = candidates.filter(s => {
+                try {
+                    const ids = ApplicationStreamingStore.getViewerIds?.(s);
+                    return !Array.isArray(ids) || ids.includes(selfId);
+                } catch { return true; }
+            });
+            const picked = candidates.find(s => String(s.ownerId) === selectedOwner) ?? watched[0];
+            if (!picked) continue;
             return {
                 guildId: picked.guildId ?? null,
                 channelId: String(picked.channelId ?? channelId),
@@ -102,7 +110,8 @@ export function getSelfStreamTarget(): StreamTargetInfo {
         const meta = ApplicationStreamingStore.getStreamerActiveStreamMetadata?.();
         const pid = typeof meta?.pid === "number" && Number.isInteger(meta.pid) && meta.pid > 0 ? meta.pid : null;
         const sourceName = typeof meta?.sourceName === "string" ? meta.sourceName.slice(0, 200) : null;
-        return { pid, sourceName };
+        const sourceId = [meta?.sourceId, meta?.id].find(id => typeof id === "string" && /^(screen|window):\d+:\d+$/.test(id));
+        return { pid, sourceName, sourceId: sourceId ?? undefined };
     } catch {
         return { pid: null, sourceName: null };
     }

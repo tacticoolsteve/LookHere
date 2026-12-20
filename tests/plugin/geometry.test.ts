@@ -84,3 +84,29 @@ test("contrastTextColor picks readable text for bright and dark pointer colors",
     assert.equal(contrastTextColor("#ED4245"), "#ffffff");
     assert.equal(contrastTextColor("not-a-color"), "#ffffff");
 });
+
+test("corners and quarter points round trip across scaled, ultrawide and portrait layouts", () => {
+    for (const [width,height] of [[1920,1080],[3440,1440],[1280,1024],[2160,3840]]) {
+        for (const dpi of [1,1.25,1.5,2]) {
+            const view = { left: -73, top: 91, width: 1320 / dpi, height: 735 / dpi };
+            const content = fitVideoContent(view,width,height,"contain","25% 75%");
+            for (const x of [0,.25,.5,.75,1]) for(const y of [0,.25,.5,.75,1]) {
+                const p = pointerPixelPosition(x,y,view,content);
+                const normalized = normalizePoint(view.left+p.x,view.top+p.y,content);
+                assert.ok(normalized);
+                close(normalized.x*width,x*width);
+                close(normalized.y*height,y*height);
+            }
+        }
+    }
+});
+
+test("object-position changes the picture origin while cover preserves cropped coordinates", () => {
+    const view = {left:20,top:35,width:1000,height:1000};
+    const content = fitVideoContent(view,2000,1000,"contain","0% 100%");
+    assert.equal(content.top,535);
+    assert.equal(normalizePoint(500,534,content),null);
+    const crop = fitVideoContent(view,2000,1000,"cover","75% 50%");
+    assert.deepEqual(normalizePoint(20,535,crop),{x:.375,y:.5});
+    assert.equal(normalizePoint(NaN,0,crop),null);
+});

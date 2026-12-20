@@ -1,0 +1,122 @@
+<Window x:Class="LookHere.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="LookHere" WindowStartupLocation="CenterScreen"
+ Width="940" Height="660" MinWidth="780" MinHeight="580" WindowStyle="None"
+ FontFamily="Segoe UI" FontSize="14" UseLayoutRounding="True" Background="{DynamicResource bg}" Foreground="{DynamicResource fg}">
+ <WindowChrome.WindowChrome><WindowChrome CaptionHeight="48" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="10"/></WindowChrome.WindowChrome>
+ <Window.Resources>
+  <SolidColorBrush x:Key="bg" Color="#171820"/>
+  <SolidColorBrush x:Key="side" Color="#111219"/>
+  <SolidColorBrush x:Key="fg" Color="#F2F2FC"/>
+  <SolidColorBrush x:Key="dim" Color="#ADAFCA"/>
+  <SolidColorBrush x:Key="card" Color="#21222E"/>
+  <SolidColorBrush x:Key="soft" Color="#313249"/>
+  <SolidColorBrush x:Key="accent" Color="#6B54DC"/>
+  <SolidColorBrush x:Key="live" Color="#53D8AE"/>
+  <Style TargetType="Button">
+   <Setter Property="Foreground" Value="{DynamicResource fg}"/>
+   <Setter Property="Background" Value="{DynamicResource soft}"/>
+   <Setter Property="Padding" Value="16,10"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="Button">
+      <Border x:Name="shell" Background="{TemplateBinding Background}" CornerRadius="9" Padding="{TemplateBinding Padding}">
+       <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="shell" Property="Opacity" Value=".78"/></Trigger>
+       <Trigger Property="IsPressed" Value="True"><Setter TargetName="shell" Property="Opacity" Value=".58"/></Trigger>
+       <Trigger Property="IsEnabled" Value="False"><Setter TargetName="shell" Property="Opacity" Value=".45"/></Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+  <Style TargetType="ComboBox">
+   <Setter Property="Foreground" Value="{DynamicResource fg}"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="ComboBox">
+      <Grid>
+       <ToggleButton IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" Focusable="False" Cursor="Hand">
+        <ToggleButton.Template>
+         <ControlTemplate TargetType="ToggleButton">
+          <Border CornerRadius="8" Background="{DynamicResource soft}" Padding="10">
+           <TextBlock Text="&#xE70D;" FontFamily="Segoe MDL2 Assets" Foreground="{DynamicResource dim}" FontSize="11" HorizontalAlignment="Right"/>
+          </Border>
+         </ControlTemplate>
+        </ToggleButton.Template>
+       </ToggleButton>
+       <ContentPresenter IsHitTestVisible="False" Content="{TemplateBinding SelectionBoxItem}" Margin="12,7,28,7" VerticalAlignment="Center"/>
+       <Popup Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True">
+        <Border Background="{DynamicResource soft}" CornerRadius="8" Padding="4" MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}">
+         <ScrollViewer MaxHeight="260"><ItemsPresenter/></ScrollViewer>
+        </Border>
+       </Popup>
+      </Grid>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+  <Style TargetType="ComboBoxItem">
+   <Setter Property="Foreground" Value="{DynamicResource fg}"/>
+   <Setter Property="Padding" Value="8,6"/>
+   <Style.Triggers><Trigger Property="IsHighlighted" Value="True"><Setter Property="Foreground" Value="Black"/></Trigger></Style.Triggers>
+  </Style>
+  <Style TargetType="CheckBox">
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="CheckBox">
+      <StackPanel Orientation="Horizontal">
+       <Border x:Name="track" Width="34" Height="20" CornerRadius="10" Background="{DynamicResource soft}">
+        <Ellipse x:Name="knob" Width="14" Height="14" Fill="White" HorizontalAlignment="Left" Margin="3"/>
+       </Border>
+       <ContentPresenter Margin="10,0,0,0" VerticalAlignment="Center"/>
+      </StackPanel>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsChecked" Value="True">
+        <Setter TargetName="track" Property="Background" Value="{DynamicResource accent}"/>
+        <Setter TargetName="knob" Property="HorizontalAlignment" Value="Right"/>
+       </Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+   <Setter Property="Foreground" Value="{DynamicResource fg}"/>
+   <Setter Property="Margin" Value="0,9"/>
+   <Setter Property="VerticalContentAlignment" Value="Center"/>
+   <Setter Property="Cursor" Value="Hand"/>
+  </Style>
+ </Window.Resources>
+ <Grid>
+  <Grid.ColumnDefinitions><ColumnDefinition Width="198"/><ColumnDefinition/></Grid.ColumnDefinitions>
+  <Grid.RowDefinitions><RowDefinition Height="54"/><RowDefinition/><RowDefinition Height="60"/></Grid.RowDefinitions>
+  <Border Grid.RowSpan="3" Background="{DynamicResource side}"/>
+  <StackPanel Orientation="Horizontal" Margin="22,7,0,0">
+   <Border CornerRadius="10" Width="32" Height="32" Background="{StaticResource accent}">
+    <Canvas Width="24" Height="24">
+     <Ellipse Canvas.Left="14" Canvas.Top="4" Width="7" Height="7" Stroke="#FF87C6" StrokeThickness="2"/>
+     <Path Fill="White" Data="M4,3 L18,13 L12,14 L15,20 L12,22 L9,16 L4,20 Z"/>
+    </Canvas>
+   </Border>
+   <TextBlock Text="LookHere" FontWeight="Bold" FontSize="19" VerticalAlignment="Center" Margin="10,0,0,0"/>
+  </StackPanel>
+  <StackPanel x:Name="Nav" Grid.Row="1" Margin="14,32,14,0"/>
+  <TextBlock x:Name="Build" Grid.Row="2" Margin="28,0" Foreground="{DynamicResource dim}" VerticalAlignment="Center" FontSize="12"/>
+  <StackPanel Grid.Column="1" HorizontalAlignment="Right" Orientation="Horizontal" Margin="0,0,10,0" WindowChrome.IsHitTestVisibleInChrome="True">
+   <Ellipse x:Name="Indicator" Height="8" Width="8" Fill="{DynamicResource dim}"/>
+   <TextBlock x:Name="Status" Margin="9,0,30,0" VerticalAlignment="Center" Foreground="{DynamicResource dim}" FontSize="13" Text="Connecting"/>
+   <Button Background="Transparent" FontFamily="Segoe MDL2 Assets" Content="&#xE921;" ToolTip="Minimize" Click="Minimize"/>
+   <Button Background="Transparent" FontFamily="Segoe MDL2 Assets" Content="&#xE922;" ToolTip="Maximize or restore" Click="Maximize"/>
+   <Button Background="Transparent" FontFamily="Segoe MDL2 Assets" Content="&#xE8BB;" ToolTip="Close" Click="Dismiss"/>
+  </StackPanel>
+  <ScrollViewer Grid.Row="1" Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" x:Name="Scroll">
+   <StackPanel x:Name="Body" Margin="34,8,34,8"/>
+  </ScrollViewer>
+  <StackPanel Grid.Row="2" Grid.Column="1" Margin="34,0" VerticalAlignment="Center">
+   <ProgressBar Height="4" x:Name="Progress" Visibility="Collapsed" Foreground="{StaticResource accent}" Margin="0,0,0,8"/>
+   <TextBlock x:Name="Notice" TextWrapping="Wrap" Foreground="{DynamicResource dim}" FontSize="13"/>
+  </StackPanel>
+ </Grid>
+</Window>

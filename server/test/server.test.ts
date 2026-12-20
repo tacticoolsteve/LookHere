@@ -158,7 +158,7 @@ test("health and service endpoints are UptimeRobot compatible", async t => {
     const body = await health.json();
     assert.equal(body.status, "ok");
     assert.equal(body.service, "lookhere-relay");
-    assert.equal(body.version, "0.1.0");
+    assert.equal(body.version, "0.2.0");
     assert.equal(body.sessions, 0);
     assert.equal(body.connections, 0);
 
@@ -625,4 +625,31 @@ test("unconnected join placeholders do not consume session capacity", async t =>
     host.close();
     viewer.close();
     viewer2.close();
+});
+
+test("isolates simultaneous sessions, rejects cross-room tokens, oversized frames and overlay writes", async t => {
+    const {base, wsUrl} = await startRelay(t);
+    async function room() {
+        const key = discoveryKey();
+        const s = (await post(base, "/api/sessions", {discoveryKey:key})).json;
+        const host = await Client.authed(wsUrl,{role:"host",sessionId:s.sessionId,token:s.hostToken});
+        const j = (await post(base,"/api/sessions/join",{discoveryKey:key})).json;
+        return {host,s,j};
+    }
+    const a=await room(), b=await room();
+    const wrong=await Client.open(wsUrl);
+    wrong.send({t:"auth",role:"viewer",sessionId:b.s.sessionId,token:a.j.viewerToken});
+    assert.equal((await wrong.waitClosed()).code,4001);
+    const overlay=await Client.authed(wsUrl,{role:"overlay",sessionId:a.s.sessionId,token:a.s.overlayToken});
+    overlay.send({t:"p",x:.2,y:.3});
+    const viewer=await Client.authed(wsUrl,{role:"viewer",sessionId:a.s.sessionId,token:a.j.viewerToken});
+    viewer.ws.send("{bad");
+    viewer.send({t:"p",x:2,y:0});
+    await a.host.expectNo("p");
+    viewer.send({t:"p",x:.1,y:0});
+    assert.equal((await a.host.waitFor("p")).x,.1);
+    await b.host.expectNo("p");
+    viewer.ws.send("a".repeat(LIMITS.wsPayloadBytes+1));
+    assert.equal((await viewer.waitClosed()).code,1009);
+    await a.host.waitFor("h");
 });

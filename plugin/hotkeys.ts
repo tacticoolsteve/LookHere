@@ -89,6 +89,5 @@ export function describeHotkey(binding: string): string {
 }
 
 export function isEditableTarget(target: EventTarget | null): boolean {
-    if (!(target instanceof Element)) return false;
-    return !!target.closest("input, textarea, select, [contenteditable=''], [contenteditable='true'], [role='textbox']");
+    return !!(target as Element)?.closest?.("input, textarea, select, [contenteditable=''], [contenteditable='true'], [role='textbox']");
 }

@@ -1,3 +1,4 @@
+import { DEFAULT_RELAY_URL } from "./protocol";
 import { Logger } from "@utils/Logger";
 import definePlugin from "@utils/types";
 
@@ -18,7 +19,6 @@ const logger = new Logger("LookHere");
 let stopped = true;
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
 let syncSeq = 0;
-let lastRelayUrl: string | null = null;
 let unsubscribeViewer: (() => void) | null = null;
 
 function applyViewerSnapshot(): void {
@@ -44,14 +44,6 @@ async function syncNow(): Promise<void> {
     }
 
     try {
-        const relayUrl = settings.store.relayUrl;
-        const relayChanged = lastRelayUrl !== null && relayUrl !== lastRelayUrl;
-        lastRelayUrl = relayUrl;
-        if (relayChanged) {
-            hostManager.stop();
-            viewerManager.stop();
-        }
-
         const selfRef = getSelfStreamRef();
         if (selfRef) {
             const identity = await toStreamIdentity(selfRef);
@@ -104,8 +96,9 @@ export default definePlugin({
 
     start() {
         stopped = false;
-        lastRelayUrl = settings.store.relayUrl;
+        if (settings.store.relayUrl !== DEFAULT_RELAY_URL) settings.store.relayUrl = DEFAULT_RELAY_URL;
         overlayEngine.setActions({
+            inputWindow: win => pointerInput.useWindow(win),
             submitInviteCode: code => viewerManager.submitInviteCode(code)
         });
         overlayEngine.start();
@@ -132,13 +125,13 @@ export default definePlugin({
         viewerManager.stop();
         remoteStore.reset();
         resetRelayPreparationCache();
-        lastRelayUrl = null;
     },
 
     flux: {
         STREAM_CREATE: onFluxEvent,
         STREAM_DELETE: onFluxEvent,
         STREAM_CLOSE: onFluxEvent,
+        STREAM_SET_ACTIVE_STREAM_METADATA: onFluxEvent,
         STREAM_UPDATE: onFluxEvent,
         CHANNEL_RTC_SELECT_PARTICIPANT: onFluxEvent,
         CHANNEL_RTC_UPDATE: onFluxEvent,

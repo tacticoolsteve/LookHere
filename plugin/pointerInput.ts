@@ -65,37 +65,55 @@ export class PointerInputController {
         viewerManager.sendPing(roundCoordinate(normalized.x), roundCoordinate(normalized.y));
     };
 
+    private readonly onLeave = () => {
+        this.lastClientPos = null;
+        this.hideShownPointer();
+    };
     private readonly onBlur = () => this.resetInput();
     private readonly onVisibility = () => {
-        if (document.visibilityState === "hidden") this.resetInput();
+        if (this.doc.visibilityState === "hidden") this.resetInput();
     };
     private readonly onFocusIn = (event: FocusEvent) => {
         const target = event.target;
         if (this.isIgnoredKeyTarget(target) || this.isIgnoredClickTarget(target)) this.resetInput();
     };
 
+    private win: Window = window;
+    private doc: Document = document;
+
+    useWindow(win: Window): void {
+        if (this.win === win && this.doc === win.document) return;
+        const active = this.started;
+        this.stop();
+        this.win = win;
+        this.doc = win.document;
+        if (active) this.start();
+    }
+
     start(): void {
         if (this.started) return;
         this.started = true;
-        window.addEventListener("keydown", this.onKeyDown, false);
-        window.addEventListener("keyup", this.onKeyUp, false);
-        window.addEventListener("pointermove", this.onPointerMove, { passive: true });
-        window.addEventListener("pointerdown", this.onPointerDown, { passive: true });
-        window.addEventListener("blur", this.onBlur);
-        document.addEventListener("focusin", this.onFocusIn);
-        document.addEventListener("visibilitychange", this.onVisibility);
+        this.win.addEventListener("keydown", this.onKeyDown, false);
+        this.win.addEventListener("keyup", this.onKeyUp, false);
+        this.win.addEventListener("pointermove", this.onPointerMove, { passive: true });
+        this.win.addEventListener("pointerdown", this.onPointerDown, { passive: true });
+        this.doc.addEventListener("pointerleave", this.onLeave);
+        this.win.addEventListener("blur", this.onBlur);
+        this.doc.addEventListener("focusin", this.onFocusIn);
+        this.doc.addEventListener("visibilitychange", this.onVisibility);
     }
 
     stop(): void {
         if (!this.started) return;
         this.started = false;
-        window.removeEventListener("keydown", this.onKeyDown, false);
-        window.removeEventListener("keyup", this.onKeyUp, false);
-        window.removeEventListener("pointermove", this.onPointerMove);
-        window.removeEventListener("pointerdown", this.onPointerDown);
-        window.removeEventListener("blur", this.onBlur);
-        document.removeEventListener("focusin", this.onFocusIn);
-        document.removeEventListener("visibilitychange", this.onVisibility);
+        this.win.removeEventListener("keydown", this.onKeyDown, false);
+        this.win.removeEventListener("keyup", this.onKeyUp, false);
+        this.win.removeEventListener("pointermove", this.onPointerMove);
+        this.win.removeEventListener("pointerdown", this.onPointerDown);
+        this.doc.removeEventListener("pointerleave", this.onLeave);
+        this.win.removeEventListener("blur", this.onBlur);
+        this.doc.removeEventListener("focusin", this.onFocusIn);
+        this.doc.removeEventListener("visibilitychange", this.onVisibility);
         this.resetInput();
     }
 
@@ -123,13 +141,12 @@ export class PointerInputController {
     }
 
     private isIgnoredKeyTarget(target: EventTarget | null): boolean {
-        if (target instanceof Element && target.closest(RECORDER_SELECTOR)) return true;
+        if ((target as Element)?.closest?.(RECORDER_SELECTOR)) return true;
         return isEditableTarget(target);
     }
 
     private isIgnoredClickTarget(target: EventTarget | null): boolean {
-        if (!(target instanceof Element)) return false;
-        return !!target.closest(INTERACTIVE_SELECTOR);
+        return !!(target as Element)?.closest?.(INTERACTIVE_SELECTOR);
     }
 
     private bindings(): [string, string] {
@@ -284,6 +301,7 @@ export class PointerInputController {
     }
 
     private resetInput(): void {
+        this.lastClientPos = null;
         this.pressed.clear();
         this.hotkeyDown = false;
         this.suspendedUntilRelease = false;

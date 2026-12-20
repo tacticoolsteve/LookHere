@@ -10,7 +10,7 @@
     <RootNamespace>LookHereOverlay</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <Product>LookHere Overlay</Product>
     <Description>Transparent click-through pointer overlay for LookHere streams</Description>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
@@ -18,4 +18,8 @@
     <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
 
+  <ItemGroup>
+    <Compile Include="../../desktop/Relay.cs" />
+    <EmbeddedResource Include="../../plugin/production.json" LogicalName="production.json" />
+  </ItemGroup>
 </Project>

@@ -14,7 +14,7 @@ export interface VideoSize {
  * Computes where the actual video picture is inside a <video> element.
  * Handles object-fit, aspect ratio changes, fullscreen, and letterboxing.
  */
-export function fitVideoContent(element: RectLike, videoWidth: number, videoHeight: number, objectFit: string): RectLike {
+export function fitVideoContent(element: RectLike, videoWidth: number, videoHeight: number, objectFit: string, position = "50% 50%"): RectLike {
     if (!(videoWidth > 0) || !(videoHeight > 0) || !(element.width > 0) || !(element.height > 0)) {
         return { ...element };
     }
@@ -51,9 +51,17 @@ export function fitVideoContent(element: RectLike, videoWidth: number, videoHeig
         }
     }
 
+    const [horizontal, vertical] = position.split(/\s+/);
+    const offset = (value: string | undefined, space: number) => {
+        if (value === "left" || value === "top") return 0;
+        if (value === "right" || value === "bottom") return space;
+        if (value?.endsWith("%")) return space * parseFloat(value) / 100;
+        if (value?.endsWith("px")) return parseFloat(value);
+        return space / 2;
+    };
     return {
-        left: element.left + (element.width - width) / 2,
-        top: element.top + (element.height - height) / 2,
+        left: element.left + offset(horizontal, element.width - width),
+        top: element.top + offset(vertical, element.height - height),
         width,
         height
     };
@@ -64,7 +72,7 @@ export function normalizePoint(clientX: number, clientY: number, content: RectLi
     if (!(content.width > 0) || !(content.height > 0)) return null;
     const x = (clientX - content.left) / content.width;
     const y = (clientY - content.top) / content.height;
-    if (x < 0 || x > 1 || y < 0 || y > 1) return null;
+    if (!Number.isFinite(x + y) || x < 0 || x > 1 || y < 0 || y > 1) return null;
     return { x, y };
 }
 

@@ -1,8 +1,8 @@
 {
   "name": "lookhere",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "LookHere 0.1.0 - Stop explaining. Start pointing. A Vencord plugin with a WebSocket relay and optional Windows overlay.",
+  "description": "LookHere 0.2.0 - Stop explaining. Start pointing. A Vencord plugin with a WebSocket relay and optional Windows overlay.",
   "license": "MIT",
   "type": "module",
   "engines": {
@@ -18,6 +18,9 @@
     "test:plugin": "node scripts/test-plugin.mjs",
     "test:server": "npm --prefix server test",
     "test": "npm run test:server && npm run test:plugin",
+    "test:video": "node scripts/test-video.mjs",
+    "test:windows": "dotnet run --project tests/windows",
+    "package": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1",
     "build": "npm run build:plugin && npm run build:overlay"
   },
   "devDependencies": {

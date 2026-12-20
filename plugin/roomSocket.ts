@@ -68,6 +68,7 @@ export function connectRoom(wsUrl: string, auth: Record<string, unknown>, handle
     };
     socket.onmessage = event => {
         if (closed) return;
+        if (typeof event.data !== "string" || event.data.length > 65536) return;
         let message: any;
         try {
             message = JSON.parse(String(event.data));
@@ -76,11 +77,15 @@ export function connectRoom(wsUrl: string, auth: Record<string, unknown>, handle
         }
         if (!message || typeof message !== "object") return;
         if (message.t === "ready") {
+            if (message.sessionId !== auth.sessionId || message.role !== auth.role || message.v !== 1) {
+                socket.close(4001, "invalid_ready");
+                return;
+            }
             authed = true;
             clearAuthTimer();
         }
         try {
-            handlers.onMessage(message);
+            if (authed) handlers.onMessage(message);
         } catch {
             // Message handlers must never break the socket loop.
         }
@@ -99,6 +104,7 @@ export function connectRoom(wsUrl: string, auth: Record<string, unknown>, handle
 
     return {
         send(message: Record<string, unknown>): boolean {
+            if (!authed || (message.t === "p" && socket.bufferedAmount > 8192)) return false;
             if (!socket || closed || socket.readyState !== WebSocket.OPEN) return false;
             try {
                 socket.send(JSON.stringify(message));

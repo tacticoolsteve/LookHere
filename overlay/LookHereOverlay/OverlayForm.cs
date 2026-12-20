@@ -17,7 +17,7 @@ namespace LookHereOverlay;
 internal sealed class OverlayForm : Form
 {
     private const int PingDurationMs = 900;
-    private const double PointerInterpolationMs = 55.0;
+    private const double PointerInterpolationMs = 25.0;
     private const double MotionEpsilon = 0.0004;
 
     private static readonly float[] CursorPath =
@@ -40,7 +40,8 @@ internal sealed class OverlayForm : Form
     private readonly System.Windows.Forms.Timer _animTimer;
     private readonly System.Windows.Forms.Timer _geometryTimer;
 
-    private Rectangle _fallbackBounds;
+    private Rectangle _surface;
+    private nint _window;
     private Rectangle _bounds;
     private Bitmap? _bitmap;
     private Graphics? _canvas;
@@ -61,13 +62,13 @@ internal sealed class OverlayForm : Form
         BackColor = Color.Black;
         Text = "LookHere Overlay";
 
-        _fallbackBounds = ResolveFallbackScreen().Bounds;
+        _window = (nint)payload.Hwnd;
         _bounds = ComputeTargetBounds();
 
         _animTimer = new System.Windows.Forms.Timer { Interval = 16 };
         _animTimer.Tick += (_, _) => OnAnimationTick();
 
-        _geometryTimer = new System.Windows.Forms.Timer { Interval = 350 };
+        _geometryTimer = new System.Windows.Forms.Timer { Interval = 80 };
         _geometryTimer.Tick += (_, _) => OnGeometryTick();
     }
 
@@ -99,8 +100,8 @@ internal sealed class OverlayForm : Form
     {
         base.OnHandleCreated(e);
         _bounds = ComputeTargetBounds();
-        EnsureSurface(_bounds.Width, _bounds.Height);
-        ApplyWindowBounds(_bounds);
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041) && !CaptureArea.SetWindowDisplayAffinity(Handle, 0x11))
+            Log("Windows capture exclusion unavailable.");
         Draw();
     }
 
@@ -111,8 +112,7 @@ internal sealed class OverlayForm : Form
         _started = true;
 
         TopMost = true;
-        ApplyWindowBounds(_bounds);
-        _geometryTimer.Start();
+        Draw();
         StartStdinWatcher();
         _ = Task.Run(() => RunSocketLoopAsync(_cts.Token));
         Log($"Overlay started (monitor {_payload.Monitor}, pid {( _payload.Pid?.ToString() ?? "none")}).");
@@ -199,47 +199,22 @@ internal sealed class OverlayForm : Form
 
     private Rectangle ComputeTargetBounds()
     {
-        _fallbackBounds = ResolveFallbackScreen().Bounds;
+        if (_payload.Region is Rectangle region) return region;
+        if (_window != 0 && NativeMethods.IsWindow(_window))
+            return CaptureArea.Client(_window, _payload.Pid) ?? Rectangle.Empty;
         if (_payload.Pid is int pid)
         {
-            var windowBounds = TryGetWindowBounds(pid);
-            if (windowBounds is Rectangle rect) return rect;
-        }
-        return _fallbackBounds;
-    }
-
-    private static Rectangle? TryGetWindowBounds(int pid)
-    {
-        try
-        {
-            using var process = Process.GetProcessById(pid);
-            var hwnd = process.MainWindowHandle;
-            if (hwnd == IntPtr.Zero)
+            try
             {
-                process.Refresh();
-                hwnd = process.MainWindowHandle;
+                using var process = Process.GetProcessById(pid);
+                _window = process.MainWindowHandle;
+                return CaptureArea.Client(_window, pid) ?? Rectangle.Empty;
             }
-            if (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd) || !NativeMethods.IsWindowVisible(hwnd) || NativeMethods.IsIconic(hwnd))
-                return null;
-
-            NativeMethods.RECT rect;
-            var hr = NativeMethods.DwmGetWindowAttribute(
-                hwnd,
-                NativeMethods.DWMWA_EXTENDED_FRAME_BOUNDS,
-                out rect,
-                Marshal.SizeOf<NativeMethods.RECT>()
-            );
-            if (hr != 0 && !NativeMethods.GetWindowRect(hwnd, out rect)) return null;
-
-            int width = rect.Right - rect.Left;
-            int height = rect.Bottom - rect.Top;
-            if (width < 80 || height < 60 || width > 20000 || height > 20000) return null;
-            return new Rectangle(rect.Left, rect.Top, width, height);
+            catch (ArgumentException) { return Rectangle.Empty; }
+            catch (InvalidOperationException) { return Rectangle.Empty; }
+            catch (System.ComponentModel.Win32Exception) { return Rectangle.Empty; }
         }
-        catch
-        {
-            return null;
-        }
+        return _payload.Hwnd != 0 ? Rectangle.Empty : ResolveFallbackScreen().Bounds;
     }
 
     private void EnsureSurface(int width, int height)
@@ -260,28 +235,12 @@ internal sealed class OverlayForm : Form
         _canvas.CompositingQuality = CompositingQuality.HighQuality;
     }
 
-    private void ApplyWindowBounds(Rectangle bounds)
-    {
-        if (!IsHandleCreated) return;
-        NativeMethods.SetWindowPos(
-            Handle,
-            NativeMethods.HWND_TOPMOST,
-            bounds.X,
-            bounds.Y,
-            bounds.Width,
-            bounds.Height,
-            NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOOWNERZORDER | NativeMethods.SWP_SHOWWINDOW
-        );
-    }
-
     private void OnGeometryTick()
     {
         if (_exitRequested || !IsHandleCreated) return;
         var bounds = ComputeTargetBounds();
         if (bounds == _bounds) return;
         _bounds = bounds;
-        EnsureSurface(_bounds.Width, _bounds.Height);
-        ApplyWindowBounds(_bounds);
         Draw();
     }
 
@@ -350,6 +309,7 @@ internal sealed class OverlayForm : Form
             {
                 using var ws = new ClientWebSocket();
                 ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+                ws.Options.KeepAliveTimeout = TimeSpan.FromSeconds(10);
 
                 using var readyTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 readyTimeout.CancelAfter(8000);
@@ -622,17 +582,50 @@ internal sealed class OverlayForm : Form
         if (!ReadNormalized(root, "x", out double x) || !ReadNormalized(root, "y", out double y)) return;
 
         var color = _viewers.TryGetValue(id, out var viewer) ? viewer.Color : ColorUtil.Blurple;
+        if (_pings.Count >= 48) _pings.RemoveAt(0);
         _pings.Add(new PingState { X = x, Y = y, Color = color, StartMs = _clock.ElapsedMilliseconds });
         EnsureAnimation();
     }
 
     private void Draw()
     {
-        if (!IsHandleCreated || _bitmap == null || _canvas == null || _bounds.Width <= 0 || _bounds.Height <= 0) return;
+        if (!IsHandleCreated) return;
+        bool idle = _pointers.Count == 0 && _pings.Count == 0;
+        if (idle) _geometryTimer.Stop();
+        else if (!_geometryTimer.Enabled)
+        {
+            _bounds = ComputeTargetBounds();
+            if (!_payload.Region.HasValue) _geometryTimer.Start();
+        }
 
-        long now = _clock.ElapsedMilliseconds;
+        // Keep one layered window. Translate desktop-local drawing into a small reusable
+        // surface enclosing the active glyphs. Even at 4K, one cursor costs only a tile.
+        _surface = new Rectangle(0, 0, 1, 1);
+        if (!idle && !_bounds.IsEmpty)
+        {
+            float s = ScaleForHeight(_bounds.Height);
+            Rectangle area = Rectangle.Empty;
+            void Include(double x, double y, int radius)
+            {
+                int rx = (int)Math.Ceiling(radius * s);
+                int ry = (int)Math.Ceiling(48 * s);
+                var box = new Rectangle((int)CaptureArea.Pixel(x, _bounds.Width) - rx,
+                    (int)CaptureArea.Pixel(y, _bounds.Height) - ry, rx * 2, ry * 2);
+                area = area.IsEmpty ? box : Rectangle.Union(area, box);
+            }
+            foreach (var p in _pointers.Values) Include(p.X, p.Y, _payload.ShowNames ? 250 : 48);
+            foreach (var p in _pings) Include(p.X, p.Y, 48);
+            int w = Math.Min(area.Width, _bounds.Width), h = Math.Min(area.Height, _bounds.Height);
+            _surface = new Rectangle(Math.Clamp(area.X, 0, _bounds.Width - w),
+                Math.Clamp(area.Y, 0, _bounds.Height - h), w, h);
+        }
+        EnsureSurface(_surface.Width, _surface.Height);
+        if (_canvas == null) return;
+        _canvas.ResetTransform();
         _canvas.Clear(Color.Transparent);
-        DrawPings(_canvas, now);
+        if (idle || _bounds.IsEmpty) { PresentLayeredSurface(); return; }
+        _canvas.TranslateTransform(-_surface.X, -_surface.Y);
+        DrawPings(_canvas, _clock.ElapsedMilliseconds);
         DrawPointers(_canvas);
         PresentLayeredSurface();
     }
@@ -646,8 +639,8 @@ internal sealed class OverlayForm : Form
         IntPtr oldObject = NativeMethods.SelectObject(memoryDc, hBitmap);
         try
         {
-            var destination = new NativeMethods.POINT { X = _bounds.X, Y = _bounds.Y };
-            var size = new NativeMethods.SIZE { cx = _bounds.Width, cy = _bounds.Height };
+            var destination = new NativeMethods.POINT { X = _bounds.X + _surface.X, Y = _bounds.Y + _surface.Y };
+            var size = new NativeMethods.SIZE { cx = _surface.Width, cy = _surface.Height };
             var source = new NativeMethods.POINT { X = 0, Y = 0 };
             var blend = new NativeMethods.BLENDFUNCTION
             {
@@ -682,9 +675,9 @@ internal sealed class OverlayForm : Form
         }
     }
 
-    private static float ScaleForHeight(int height)
+    private float ScaleForHeight(int height)
     {
-        return Math.Clamp(height / 1080f, 0.8f, 3f);
+        return _payload.Scale * Math.Clamp(height / 1080f, 0.8f, 3f);
     }
 
     private void DrawPings(Graphics graphics, long now)
@@ -699,8 +692,8 @@ internal sealed class OverlayForm : Form
             long age = now - ping.StartMs;
             if (age < 0 || age >= PingDurationMs) continue;
             double t = (double)age / PingDurationMs;
-            float cx = (float)(Math.Clamp(ping.X, 0, 1) * width);
-            float cy = (float)(Math.Clamp(ping.Y, 0, 1) * height);
+            float cx = CaptureArea.Pixel(ping.X, _bounds.Width);
+            float cy = CaptureArea.Pixel(ping.Y, _bounds.Height);
             float startRadius = 6f * scale;
             float endRadius = 38f * scale;
             float radius = startRadius + (endRadius - startRadius) * (float)Math.Pow(t, 0.55);
@@ -746,8 +739,8 @@ internal sealed class OverlayForm : Form
             var color = viewer?.Color ?? ColorUtil.Blurple;
             string name = viewer?.Name ?? "Viewer";
 
-            float px = (float)(Math.Clamp(pointer.X, 0, 1) * width);
-            float py = (float)(Math.Clamp(pointer.Y, 0, 1) * height);
+            float px = CaptureArea.Pixel(pointer.X, _bounds.Width);
+            float py = CaptureArea.Pixel(pointer.Y, _bounds.Height);
 
             var points = new PointF[CursorPath.Length / 2];
             for (int i = 0; i < points.Length; i++)
@@ -759,7 +752,17 @@ internal sealed class OverlayForm : Form
             }
 
             using var cursorPath = new GraphicsPath();
-            cursorPath.AddPolygon(points);
+            if (_payload.Dot) cursorPath.AddEllipse(-6 * unit, -6 * unit, 12 * unit, 12 * unit);
+            else
+            {
+                // Flip inward at the edge without shifting the hotspot.
+                for (int i = 0; i < points.Length; i++)
+                {
+                    if (px + 16 * unit >= width) points[i].X *= -1;
+                    if (py + 23 * unit >= height) points[i].Y *= -1;
+                }
+                cursorPath.AddPolygon(points);
+            }
 
             // Soft drop shadow.
             using (var shadowMatrix = new Matrix())
@@ -785,6 +788,7 @@ internal sealed class OverlayForm : Form
                 graphics.DrawPath(outlinePen, placedPath);
             }
 
+            if (!_payload.ShowNames) continue;
             // Name pill next to the cursor, kept inside the overlay rectangle.
             float padX = 6f * scale;
             float padY = 2.5f * scale;

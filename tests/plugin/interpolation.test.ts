@@ -43,13 +43,13 @@ test("samplePointer delays playback and linearly interpolates between bracketing
     assert.deepEqual(samplePointer(samples, 2000, 90), { x: 0.5, y: 1 });
 });
 
-test("samplePointer returns the nearest sample for the default 90 ms delay", () => {
+test("samplePointer returns the nearest sample for the default 50 ms delay", () => {
     const samples: PointerSample[] = [
         { x: 0.2, y: 0.2, at: 1000 },
         { x: 0.8, y: 0.6, at: 1040 }
     ];
-    // now = 1060 -> target = 970, before the first sample
-    assert.deepEqual(samplePointer(samples, 1060), { x: 0.2, y: 0.2 });
-    // now = 1110 -> target = 1020, halfway between the samples
-    assert.deepEqual(samplePointer(samples, 1110), { x: 0.5, y: 0.4 });
+    // now = 1020 -> target = 970, before the first sample
+    assert.deepEqual(samplePointer(samples, 1020), { x: 0.2, y: 0.2 });
+    // now = 1070 -> target = 1020, halfway between the samples
+    assert.deepEqual(samplePointer(samples, 1070), { x: 0.5, y: 0.4 });
 });

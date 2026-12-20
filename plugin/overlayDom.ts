@@ -1,3 +1,5 @@
+import { PopoutWindowStore } from "@webpack/common";
+import { settings } from "./settings";
 import { contrastTextColor, fitVideoContent, normalizePoint, pointerPixelPosition, type RectLike } from "./geometry";
 import { samplePointer } from "./interpolation";
 import { INTERPOLATION_DELAY_MS } from "./protocol";
@@ -23,11 +25,13 @@ interface Layer {
     selfEl: HTMLDivElement;
     selfColor: string;
     resizeObserver: ResizeObserver;
+    styleObserver: MutationObserver;
     videoListeners: Array<[string, EventListener]>;
     visible: boolean;
 }
 
 export interface OverlayActions {
+    inputWindow(win: Window): void;
     submitInviteCode(code: string): void | Promise<void>;
 }
 
@@ -49,6 +53,11 @@ export class DomOverlayEngine {
     private unsubscribeStore: (() => void) | null = null;
     private observer: MutationObserver | null = null;
 
+    private windows = new Set<Window>();
+    private readonly onFocus = () => this.scheduleRefreshTarget(20);
+    private readonly onPopout = (e: MessageEvent) => {
+        if (e.data?.discordPopoutEvent) this.scheduleRefreshTarget(120);
+    };
     private readonly onViewportChange = () => this.scheduleGeometry();
     private readonly onScroll = () => this.scheduleGeometry();
     private readonly onMutations = (mutations: MutationRecord[]) => {
@@ -65,7 +74,7 @@ export class DomOverlayEngine {
                     this.scheduleRefreshTarget(60);
                     return;
                 }
-                if (node instanceof Element && (node.contains(layer.video) || node.contains(layer.root))) {
+                if (node.nodeType === 1 && (node.contains(layer.video) || node.contains(layer.root))) {
                     this.scheduleRefreshTarget(60);
                     return;
                 }
@@ -74,7 +83,7 @@ export class DomOverlayEngine {
             // which video is the largest one for this stream so the pointer layer follows it.
             for (const node of mutation.addedNodes) {
                 if (node === layer.root || node === layer.selfEl) continue;
-                if (node instanceof Element && (node.tagName === "VIDEO" || node.querySelector("video"))) {
+                if (node.nodeType === 1 && ((node as Element).tagName === "VIDEO" || (node as Element).querySelector("video"))) {
                     this.scheduleRefreshTarget(120);
                     return;
                 }
@@ -87,10 +96,36 @@ export class DomOverlayEngine {
         this.started = true;
         this.unsubscribeStore = remoteStore.subscribe(() => this.wake());
         this.observer = new MutationObserver(this.onMutations);
-        this.observer.observe(document.body, { childList: true, subtree: true });
-        window.addEventListener("resize", this.onViewportChange, { passive: true });
-        document.addEventListener("fullscreenchange", this.onViewportChange);
-        document.addEventListener("scroll", this.onScroll, { capture: true, passive: true });
+        window.addEventListener("message", this.onPopout);
+    }
+
+    private clearWindows(): void {
+        this.observer?.disconnect();
+        for (const win of this.windows) {
+            if (win.closed) continue;
+            win.removeEventListener("focus", this.onFocus);
+            win.removeEventListener("resize", this.onViewportChange);
+            win.document?.removeEventListener("fullscreenchange", this.onViewportChange);
+            win.document?.removeEventListener("scroll", this.onScroll, true);
+        }
+        this.windows.clear();
+    }
+
+    private watchWindows(): void {
+        this.clearWindows();
+        for (const key of PopoutWindowStore?.getWindowKeys() ?? []) {
+            if (!key.includes("CALL")) continue;
+            const win = PopoutWindowStore.getWindow(key);
+            if (win && !win.closed && win.document?.body) this.windows.add(win);
+        }
+        this.windows.add(window);
+        for (const win of this.windows) {
+            this.observer?.observe(win.document.body, { childList: true, subtree: true });
+            win.addEventListener("focus", this.onFocus);
+            win.addEventListener("resize", this.onViewportChange, { passive: true });
+            win.document.addEventListener("fullscreenchange", this.onViewportChange);
+            win.document.addEventListener("scroll", this.onScroll, { capture: true, passive: true });
+        }
     }
 
     stop(): void {
@@ -98,11 +133,9 @@ export class DomOverlayEngine {
         this.started = false;
         this.unsubscribeStore?.();
         this.unsubscribeStore = null;
-        this.observer?.disconnect();
+        this.clearWindows();
         this.observer = null;
-        window.removeEventListener("resize", this.onViewportChange);
-        document.removeEventListener("fullscreenchange", this.onViewportChange);
-        document.removeEventListener("scroll", this.onScroll, true);
+        window.removeEventListener("message", this.onPopout);
         this.activeOwnerId = null;
         this.viewerUi = null;
         this.disposeLayer();
@@ -128,6 +161,7 @@ export class DomOverlayEngine {
             this.refreshTimer = null;
         }
         if (!ownerId) {
+            this.clearWindows();
             this.lastNoticeSeq = -1;
             this.lastErrorShown = null;
             return;
@@ -204,6 +238,7 @@ export class DomOverlayEngine {
     getContentClientRect(): RectLike | null {
         const layer = this.layer;
         if (!layer || !layer.visible || !layer.video.isConnected || !layer.root.isConnected) return null;
+        if (!layer.video.videoWidth || !layer.video.videoHeight) return null;
         const rect = layer.video.getBoundingClientRect();
         if (!(rect.width > 2) || !(rect.height > 2)) return null;
         return {
@@ -216,7 +251,12 @@ export class DomOverlayEngine {
 
     normalizeClientPoint(clientX: number, clientY: number): { x: number; y: number; } | null {
         const content = this.getContentClientRect();
-        if (!content) return null;
+        if (!content || !this.layer) return null;
+        const video = this.layer.video;
+        // cover and none can extend beyond the visible viewport.
+        if (!normalizePoint(clientX, clientY, video.getBoundingClientRect())) return null;
+        const hit = video.ownerDocument.elementFromPoint(clientX, clientY);
+        if (!hit || !this.layer.parent.contains(hit) && !hit.parentElement?.contains(video)) return null;
         return normalizePoint(clientX, clientY, content);
     }
 
@@ -294,7 +334,7 @@ export class DomOverlayEngine {
         return best;
     }
 
-    private findTargetVideo(): HTMLVideoElement | null {
+    private findTargetVideo(document: Document): HTMLVideoElement | null {
         const ownerId = this.activeOwnerId;
         if (!ownerId) return null;
 
@@ -335,13 +375,16 @@ export class DomOverlayEngine {
             this.disposeLayer();
             return;
         }
-        const video = this.findTargetVideo();
+        this.watchWindows();
+        const videos = [...this.windows].map(win => this.findTargetVideo(win.document)).filter((v): v is HTMLVideoElement => !!v);
+        const video = videos.find(v => v.ownerDocument.hasFocus()) ?? this.pickLargest(videos);
         if (!video) {
             this.disposeLayer();
             return;
         }
         if (this.layer && this.layer.video === video && this.layer.root.isConnected && this.layer.video.isConnected) {
             this.updateGeometry();
+            this.wake();
             return;
         }
         this.attachLayer(video);
@@ -351,7 +394,9 @@ export class DomOverlayEngine {
         const layer = this.layer;
         if (!layer) return;
         this.layer = null;
+        this.actions?.inputWindow(window);
         layer.resizeObserver.disconnect();
+        layer.styleObserver.disconnect();
         for (const [event, listener] of layer.videoListeners) layer.video.removeEventListener(event, listener);
         layer.root.remove();
         if (layer.toastTimer !== null) clearTimeout(layer.toastTimer);
@@ -445,6 +490,9 @@ export class DomOverlayEngine {
         const resizeObserver = new ResizeObserver(() => this.scheduleGeometry());
         resizeObserver.observe(video);
         resizeObserver.observe(parent);
+        const styleObserver = new MutationObserver(() => this.scheduleGeometry());
+        for (const target of [parent, video])
+            styleObserver.observe(target, { attributes: true, attributeFilter: ["style", "class"] });
 
         const videoListeners: Array<[string, EventListener]> = [];
         const onVideoEvent: EventListener = () => this.scheduleGeometry();
@@ -472,10 +520,12 @@ export class DomOverlayEngine {
             selfEl,
             selfColor: "",
             resizeObserver,
+            styleObserver,
             videoListeners,
             visible: false
         };
         this.layer = layer;
+        this.actions?.inputWindow(video.ownerDocument.defaultView ?? window);
         this.updateGeometry();
         this.syncGate();
         this.wake();
@@ -500,18 +550,22 @@ export class DomOverlayEngine {
         const rect = video.getBoundingClientRect();
         const parentRect = parent.getBoundingClientRect();
         const style = getComputedStyle(video);
-        const visible = rect.width > 2 && rect.height > 2 && style.display !== "none" && style.visibility !== "hidden";
+        const visible = video.videoWidth > 0 && video.videoHeight > 0 && rect.width > 2 && rect.height > 2 && style.display !== "none" && style.visibility !== "hidden";
         layer.visible = visible;
         root.style.display = visible ? "block" : "none";
         root.style.left = `${rect.left - (parentRect.left + parent.clientLeft)}px`;
         root.style.top = `${rect.top - (parentRect.top + parent.clientTop)}px`;
         root.style.width = `${Math.max(0, rect.width)}px`;
         root.style.height = `${Math.max(0, rect.height)}px`;
+        const inset = (...values: string[]) => values.reduce((total, v) => total + (parseFloat(v) || 0), 0);
+        const left = inset(style.paddingLeft, style.borderLeftWidth);
+        const top = inset(style.paddingTop, style.borderTopWidth);
         layer.localContent = fitVideoContent(
-            { left: 0, top: 0, width: Math.max(0, rect.width), height: Math.max(0, rect.height) },
+            { left, top, width: rect.width - left - inset(style.paddingRight, style.borderRightWidth),
+                height: rect.height - top - inset(style.paddingBottom, style.borderBottomWidth) },
             video.videoWidth,
             video.videoHeight,
-            style.objectFit
+            style.objectFit, style.objectPosition
         );
     }
 
@@ -524,7 +578,7 @@ export class DomOverlayEngine {
     }
 
     private stylePointerElement(element: HTMLDivElement, pointer: RemotePointer): void {
-        const meta = `${pointer.color}\u0000${pointer.name}`;
+        const meta = `${settings.store.dot}:${settings.store.showNames}:${pointer.color}\u0000${pointer.name}`;
         if (element.dataset.lookhereMeta === meta) return;
         element.dataset.lookhereMeta = meta;
         element.textContent = "";
@@ -549,11 +603,13 @@ export class DomOverlayEngine {
         label.style.backgroundColor = pointer.color;
         label.style.color = contrastTextColor(pointer.color);
 
-        element.append(svg, label);
+        if (settings.store.dot) path.setAttribute("d", "M 0 2.4 a 5.2 5.2 0 1 0 10.4 0 a 5.2 5.2 0 1 0 -10.4 0");
+        element.append(svg);
+        if (settings.store.showNames) element.append(label);
     }
 
     private wake(): void {
-        if (this.rafId !== null || !this.started) return;
+        if (this.rafId !== null || !this.started || !this.layer) return;
         this.rafId = requestAnimationFrame(() => this.tick());
     }
 
@@ -575,7 +631,9 @@ export class DomOverlayEngine {
         this.syncPointers(layer, elementRect, now);
         this.syncPings(layer, elementRect);
 
-        if (remoteStore.pointers.size > 0) this.wake();
+        for (const pointer of remoteStore.pointers.values()) {
+            if (now - pointer.lastSeenAt < INTERPOLATION_DELAY_MS) { this.wake(); break; }
+        }
     }
 
     private syncPointers(layer: Layer, elementRect: RectLike, now: number): void {
@@ -598,7 +656,7 @@ export class DomOverlayEngine {
             const position = samplePointer(pointer.samples, now, INTERPOLATION_DELAY_MS);
             if (!position) continue;
             const px = pointerPixelPosition(position.x, position.y, elementRect, layer.localContent);
-            element.style.transform = `translate3d(${px.x.toFixed(2)}px, ${px.y.toFixed(2)}px, 0)`;
+            element.style.transform = `translate3d(${px.x.toFixed(2)}px, ${px.y.toFixed(2)}px, 0) scale(${settings.store.scale})`;
         }
     }
 
