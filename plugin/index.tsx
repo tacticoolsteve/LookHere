@@ -1,4 +1,3 @@
-import ErrorBoundary from "@components/ErrorBoundary";
 import { Logger } from "@utils/Logger";
 import definePlugin from "@utils/types";
 
@@ -10,7 +9,7 @@ import { resetRelayPreparationCache } from "./relay";
 import { remoteStore } from "./remote";
 import { settings, settingsAboutComponent } from "./settings";
 import { getSelfStreamRef, getViewerStreamRef, getSelfStreamTarget, toStreamIdentity } from "./streamContext";
-import { LookHereStreamMenu } from "./ui/LookHereMenu";
+import { renderLookHereStreamMenu } from "./ui/LookHereMenu";
 import { viewerManager } from "./viewer";
 import managedStyle from "./styles.css?managed";
 
@@ -165,7 +164,6 @@ export default definePlugin({
         }
     ],
 
-    renderStreamMenu: ErrorBoundary.wrap((props: { stream?: { channelId?: string; ownerId?: string; }; }) => (
-        <LookHereStreamMenu {...props} />
-    ), { noop: true })
+    // Plain function: the patched stream menu calls it and expects Discord Menu elements directly.
+    renderStreamMenu: renderLookHereStreamMenu
 });

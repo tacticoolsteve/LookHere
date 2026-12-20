@@ -53,7 +53,8 @@ Streamer:
 2. Open the menu for your stream (right-click the stream preview).
    The LookHere section is at the top.
 3. Use "Enable pointers", "Who can point", "Max pointers",
-   "Copy invite code" and "Clear pointers".
+   "Copy invite code" and "Clear pointers". Picking an option closes
+   the menu. Open it again to see the new values.
 4. Turn on "Desktop overlay" to show pointers over the shared app or
    screen. This needs the optional overlay package.
 

@@ -21,15 +21,30 @@ const webpackStubPlugin = {
     name: "lookhere-test-stubs",
     setup(build) {
         build.onResolve({ filter: /^@webpack\/common$/ }, () => ({ path: "webpack-common", namespace: "lookhere-stub" }));
-        build.onLoad({ filter: /.*/, namespace: "lookhere-stub" }, () => ({
-            contents: [
-                "export const ApplicationStreamingStore = {};",
-                "export const ChannelRTCStore = {};",
-                "export const SelectedChannelStore = {};",
-                "export const UserStore = {};"
-            ].join("\n"),
-            loader: "js"
-        }));
+        build.onResolve({ filter: /^react\/jsx-runtime$/ }, () => ({ path: "react-jsx-runtime", namespace: "lookhere-stub" }));
+        build.onLoad({ filter: /.*/, namespace: "lookhere-stub" }, args => {
+            if (args.path === "react-jsx-runtime") {
+                return {
+                    contents: [
+                        "const Fragment = Symbol.for('react.fragment');",
+                        "const jsx = (type, props, key) => ({ $$typeof: Symbol.for('react.element'), type, props: props ?? {}, key: key ?? null });",
+                        "export { Fragment, jsx, jsx as jsxs };"
+                    ].join("\n"),
+                    loader: "js"
+                };
+            }
+            return {
+                contents: [
+                    "export const ApplicationStreamingStore = {};",
+                    "export const ChannelRTCStore = {};",
+                    "export const SelectedChannelStore = {};",
+                    "export const UserStore = {};",
+                    "function menuComponent(name) { const Component = props => ({ $$menuType: name, props }); Object.defineProperty(Component, 'name', { value: name }); return Component; }",
+                    "export const Menu = { MenuItem: menuComponent('MenuItem'), MenuGroup: menuComponent('MenuGroup'), MenuCheckboxItem: menuComponent('MenuCheckboxItem'), MenuRadioItem: menuComponent('MenuRadioItem'), MenuSeparator: menuComponent('MenuSeparator') };"
+                ].join("\n"),
+                loader: "js"
+            };
+        });
     }
 };
 
@@ -73,7 +88,20 @@ function testStreamMenuPatch() {
     if (!patched.includes(`children:[${pluginPath}.renderStreamMenu(arguments[0]),ec`)) {
         throw new Error("LookHere menu was not injected into the second (minimal) stream menu branch");
     }
-    console.log("PASS stream menu patch: both self-stream menu branches receive the LookHere menu.");
+
+    // Discord's Menu API throws on any child that is not a Discord Menu item/group. The injected
+    // entry point must stay a plain function that returns Menu.* elements, never a wrapper component.
+    const menuGlue = readFileSync(join(rootDir, "plugin", "ui", "LookHereMenu.tsx"), "utf8");
+    if (/ErrorBoundary/.test(index) || /ErrorBoundary/.test(menuGlue)) {
+        throw new Error("The stream menu must not be wrapped in ErrorBoundary (Discord's Menu API rejects wrapper components).");
+    }
+    if (!/renderStreamMenu:\s*renderLookHereStreamMenu\b/.test(index)) {
+        throw new Error("plugin/index.tsx must expose the plain renderLookHereStreamMenu function as renderStreamMenu");
+    }
+    if (!/export function renderLookHereStreamMenu\b/.test(menuGlue)) {
+        throw new Error("plugin/ui/LookHereMenu.tsx must export renderLookHereStreamMenu as a plain function");
+    }
+    console.log("PASS stream menu patch: both self-stream menu branches receive the plain LookHere menu renderer.");
 }
 
 async function main() {
@@ -93,6 +121,7 @@ async function main() {
                 bundle: true,
                 platform: "node",
                 format: "esm",
+                jsx: "automatic",
                 target: "node20",
                 plugins: [webpackStubPlugin],
                 logLevel: "warning"

@@ -181,7 +181,7 @@ The health endpoint returns JSON with `status`, `version`, `uptimeSeconds`, `ses
 
 1. Start a screen share in a voice channel. LookHere creates a session for that stream automatically. No session is created when you are not streaming.
 2. Open the context/options menu for your active stream. LookHere adds a section at the top with status and controls. (The patch targets the self-stream menu module identified by the `stream-settings-audio-enable` item.)
-3. Set **Enable pointers**, **Who can point**, and **Max pointers**. Changes apply right away. Changing access, limits or pause clears current pointers, and existing viewers stay connected.
+3. Set **Enable pointers**, **Who can point**, and **Max pointers**. Changes apply right away. Changing access, limits or pause clears current pointers, and existing viewers stay connected. Picking an option closes the stream menu; open it again to see the updated values.
 4. Use **Copy invite code** to copy the code when using invite-code mode.
 5. Pointers from viewers appear on your stream preview inside Discord. If you enable **Desktop overlay**, they also appear over the shared app or monitor.
 
@@ -344,7 +344,7 @@ From the LookHere folder:
 ```bash
 npm install                 # root dev dependency: esbuild, used by plugin tests
 npm run test:server         # build relay + run 12 integration tests
-npm run test:plugin         # 19 unit tests + stream-menu patch fixture test
+npm run test:plugin         # 22 unit tests + stream-menu patch fixture test
 npm test                    # both
 npm run build:overlay       # self-contained Windows overlay
 npm run build:share         # friend zips in release/ (uses .vencord-ref/dist and the overlay exe)
@@ -357,14 +357,15 @@ The plugin tests cover:
 - Sample buffering, stale-sample clearing, 90 ms delayed interpolation and boundary behavior.
 - Hotkey canonicalization, exact matching, validation and display labels.
 - Relay URL validation, coordinate rounding, palette assignment, discovery-key hashing against Node's SHA-256, and remote pointer/ping store pruning.
-- The actual stream-menu patch regular expressions from `plugin/index.tsx`, applied to a trimmed fixture of Discord's self-stream context menu module (both normal and minimal branches).
+- Stream menu items: the builder returns only Discord Menu item/group elements (the rule Discord's Menu API enforces), wires each control to the host actions, shows the error and retry state, and returns nothing when Discord's menu components are not registered yet.
+- The actual stream-menu patch regular expressions from `plugin/index.tsx`, applied to a trimmed fixture of Discord's self-stream context menu module (both normal and minimal branches), plus a check that the injected renderer stays a plain function without a wrapper component.
 
 Manual checks also used `.vencord-ref` (a Vencord checkout) and extracted Discord web assets. Those folders are local scratch and are ignored by git.
 
 ### What was verified for 0.1.0
 
 - Relay: `npm test` in `server/` passes all 12 integration tests, including malformed WebSocket upgrade rejection, per-IP code lockout with read-only joins, placeholder capacity cleanup, unique colors for a full session, auth, pause/lock/code modes, rate limits, grace periods, reconnect, overlay receive-only behavior and `/health`.
-- Plugin logic: `npm run test:plugin` passes 19 tests and the stream-menu patch test.
+- Plugin logic: `npm run test:plugin` passes 22 tests and the stream-menu patch test.
 - Vencord build: the plugin compiles under Vencord's TypeScript project with zero errors in `plugin/` files, and Vencord's dev and production builds succeed with LookHere included in `dist/renderer.js` and the native helper in `dist/patcher.js` / `dist/vencordDesktopMain.js`.
   - Vencord's full `tsc --noEmit` currently exits with an upstream conflict between `standalone-electron-types` and `electron` type definitions. That conflict is unrelated to LookHere and also appears without the plugin.
 - Overlay: `dotnet build` and the self-contained single-file publish succeed with 0 warnings and 0 errors. The exe exits cleanly with a logged error when stdin is empty or the startup payload is invalid.
