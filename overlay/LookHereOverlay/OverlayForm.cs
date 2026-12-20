@@ -58,7 +58,6 @@ internal sealed class OverlayForm : Form
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
         AutoScaleMode = AutoScaleMode.None;
-        TopMost = true;
         BackColor = Color.Black;
         Text = "LookHere Overlay";
 
@@ -99,6 +98,9 @@ internal sealed class OverlayForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
+        // WinForms' TopMost setter can activate a newly created handle on the same UI thread.
+        NativeMethods.SetWindowPos(Handle, NativeMethods.HWND_TOPMOST, 0, 0, 0, 0,
+            NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOOWNERZORDER);
         _bounds = ComputeTargetBounds();
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041) && !CaptureArea.SetWindowDisplayAffinity(Handle, 0x11))
             Log("Windows capture exclusion unavailable.");
@@ -111,7 +113,6 @@ internal sealed class OverlayForm : Form
         if (_started) return;
         _started = true;
 
-        TopMost = true;
         Draw();
         StartStdinWatcher();
         _ = Task.Run(() => RunSocketLoopAsync(_cts.Token));
