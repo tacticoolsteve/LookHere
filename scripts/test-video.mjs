@@ -7,7 +7,7 @@ import { resolve } from "node:path";
 const require = createRequire(resolve(".vencord-ref/package.json"));
 const {launch} = await import(pathToFileURL(require.resolve("puppeteer-core")));
 const result = await build({
-    stdin: { contents: 'import {overlayEngine as engine} from "./plugin/overlayDom"; import {pointerInput as input} from "./plugin/pointerInput"; import {remoteStore as store} from "./plugin/remote"; Object.assign(window,{engine,input,store});', resolveDir:process.cwd() },
+    stdin: { contents: 'import {hostLayer,overlayEngine as engine} from "./plugin/overlayDom"; import {pointerInput as input} from "./plugin/pointerInput"; import {hostStore,remoteStore as store} from "./plugin/remote"; Object.assign(window,{engine,input,store,hostLayer,hostStore});', resolveDir:process.cwd() },
     bundle:true, write:false, plugins:[{name:"discord-fixture",setup(b){
         b.onResolve({filter:/^(@webpack\/common|\.\/settings|\.\/viewer)$/},args=>({path:args.path,namespace:"mock"}));
         b.onLoad({filter:/.*/,namespace:"mock"},()=>({contents:
@@ -49,6 +49,18 @@ try {
         engine.setContext("123");
         const move=(w,x,y)=>w.dispatchEvent(new w.PointerEvent("pointermove",{clientX:x,clientY:y}));
         const key=(w,down)=>w.dispatchEvent(new w.KeyboardEvent(down?"keydown":"keyup",{code:"ShiftLeft"}));
+        const own=await makeVideo(document);
+        own.parentElement.dataset.seleniumVideoTile="456";
+        own.parentElement.style.left="870px";
+        own.parentElement.style.width="300px";
+        hostLayer.start();
+        hostLayer.setContext("456",true);
+        hostStore.updatePointer("mine",.5,.5,Date.now());
+        await sleep(90);
+        check(own.parentElement.querySelector(".lh-pointer") && !v.parentElement.querySelector(".lh-pointer"),"host isolation");
+        move(window,950,420);key(window,true);
+        check(!sent.length,"do not point at own preview");
+        key(window,false);
         move(window,450,30);key(window,true);
         check(!sent.length,"letterbox");
         move(window,450,420);
@@ -62,6 +74,8 @@ try {
         store.updatePointer("a",.5,.5,Date.now());
         store.updatePointer("b",.25,.25,Date.now());
         await sleep(90);
+        hostLayer.stop();
+        own.parentElement.remove();
         const pointers=document.querySelectorAll(".lh-pointer");
         check(pointers.length===2 && Math.abs(pointers[0].getBoundingClientRect().left-450)<1,"two pointers");
         v.style.objectFit="cover";

@@ -62,7 +62,7 @@ static class Test
         File.Delete(Install.Patcher);
         File.WriteAllText(Install.Overlay, "corrupt");
         Apply();
-        Assert(File.Exists(Install.Patcher) && Install.VersionOf("overlay") == "0.2.0", "repair");
+        Assert(File.Exists(Install.Patcher) && Install.VersionOf("overlay") == "0.2.1", "repair");
         File.WriteAllText(Install.Overlay, "old");
         File.AppendAllText(Path.Combine(Install.App, "Plugin.zip"), "corrupt");
         try { Apply(); throw new Exception("Corrupt download accepted"); }

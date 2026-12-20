@@ -4,7 +4,7 @@ import definePlugin from "@utils/types";
 
 import { setRuntimeResyncListener } from "./bus";
 import { hostManager } from "./host";
-import { overlayEngine } from "./overlayDom";
+import { hostLayer, overlayEngine } from "./overlayDom";
 import { pointerInput } from "./pointerInput";
 import { resetRelayPreparationCache } from "./relay";
 import { remoteStore } from "./remote";
@@ -45,40 +45,29 @@ async function syncNow(): Promise<void> {
 
     try {
         const selfRef = getSelfStreamRef();
-        if (selfRef) {
-            const identity = await toStreamIdentity(selfRef);
-            if (stopped || seq !== syncSeq) return;
-            if (viewerManager.getSnapshot().active) viewerManager.stop();
-            overlayEngine.setContext(identity.ownerId);
-            hostManager.sync(identity, getSelfStreamTarget());
-            hostManager.applySettingsChanged();
-            return;
-        }
-
-        if (hostManager.getSnapshot().active) hostManager.stop();
-
-        if (!settings.store.allowViewerPointers) {
-            viewerManager.stop();
-            overlayEngine.setContext(null);
-            return;
-        }
-
-        const viewerRef = getViewerStreamRef();
-        if (!viewerRef) {
-            viewerManager.stop();
-            overlayEngine.setContext(null);
-            return;
-        }
-
-        const identity = await toStreamIdentity(viewerRef);
+        const viewerRef = settings.store.allowViewerPointers ? getViewerStreamRef() : null;
+        const [host, viewer] = await Promise.all([
+            selfRef && toStreamIdentity(selfRef),
+            viewerRef && toStreamIdentity(viewerRef)
+        ]);
         if (stopped || seq !== syncSeq) return;
-        overlayEngine.setContext(identity.ownerId);
-        viewerManager.sync(identity);
+
+        // During simultaneous shares, never guess which tile is the local preview.
+        hostLayer.setContext(host?.ownerId ?? null, !!viewer && !!host);
+        if (host) {
+            hostManager.sync(host, getSelfStreamTarget());
+            hostManager.applySettingsChanged();
+        } else hostManager.stop();
+
+        overlayEngine.setContext(viewer?.ownerId ?? null);
+        if (viewer) viewerManager.sync(viewer);
+        else viewerManager.stop();
     } catch (error) {
         if (seq !== syncSeq) return;
         logger.error("Failed to update the LookHere stream session", error);
         hostManager.stop();
         viewerManager.stop();
+        hostLayer.setContext(null);
         overlayEngine.setContext(null);
     }
 }
@@ -101,6 +90,7 @@ export default definePlugin({
             inputWindow: win => pointerInput.useWindow(win),
             submitInviteCode: code => viewerManager.submitInviteCode(code)
         });
+        hostLayer.start();
         overlayEngine.start();
         pointerInput.start();
         unsubscribeViewer = viewerManager.subscribe(applyViewerSnapshot);
@@ -120,6 +110,7 @@ export default definePlugin({
         unsubscribeViewer?.();
         unsubscribeViewer = null;
         pointerInput.stop();
+        hostLayer.stop();
         overlayEngine.stop();
         hostManager.stop();
         viewerManager.stop();

@@ -3,7 +3,7 @@ import { settings } from "./settings";
 import { contrastTextColor, fitVideoContent, normalizePoint, pointerPixelPosition, type RectLike } from "./geometry";
 import { samplePointer } from "./interpolation";
 import { INTERPOLATION_DELAY_MS } from "./protocol";
-import { remoteStore, type RemotePointer } from "./remote";
+import { hostStore, remoteStore, type RemotePointer } from "./remote";
 import type { ViewerSnapshot } from "./viewer";
 
 interface Layer {
@@ -39,6 +39,8 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const CURSOR_PATH = "M5.2 2.4 L19.1 12.7 L12.5 13.9 L15.8 20.4 L13.1 21.7 L9.9 15.2 L5.2 19.2 Z";
 
 export class DomOverlayEngine {
+    constructor(private readonly store = remoteStore) {}
+    private requireOwner = false;
     private activeOwnerId: string | null = null;
     private layer: Layer | null = null;
     private actions: OverlayActions | null = null;
@@ -94,7 +96,7 @@ export class DomOverlayEngine {
     start(): void {
         if (this.started) return;
         this.started = true;
-        this.unsubscribeStore = remoteStore.subscribe(() => this.wake());
+        this.unsubscribeStore = this.store.subscribe(() => this.wake());
         this.observer = new MutationObserver(this.onMutations);
         window.addEventListener("message", this.onPopout);
     }
@@ -152,8 +154,9 @@ export class DomOverlayEngine {
     }
 
     /** Sets which stream owner's video tile should receive the pointer layer. Null hides the layer. */
-    setContext(ownerId: string | null): void {
-        if (this.activeOwnerId === ownerId) return;
+    setContext(ownerId: string | null, requireOwner = false): void {
+        if (this.activeOwnerId === ownerId && this.requireOwner === requireOwner) return;
+        this.requireOwner = requireOwner;
         this.activeOwnerId = ownerId;
         this.disposeLayer();
         if (this.refreshTimer !== null) {
@@ -345,7 +348,7 @@ export class DomOverlayEngine {
             matching.push(...tile.querySelectorAll<HTMLVideoElement>("video"));
         }
         const direct = this.pickLargest(matching);
-        if (direct) return direct;
+        if (direct || this.requireOwner) return direct;
 
         // Fallback for Discord DOM changes: use a call-tile video that is not attributed to another participant.
         const fallback: HTMLVideoElement[] = [];
@@ -622,7 +625,7 @@ export class DomOverlayEngine {
     private tick(): void {
         this.rafId = null;
         const now = Date.now();
-        remoteStore.prune(now);
+        this.store.prune(now);
         const layer = this.layer;
         if (!layer) return;
 
@@ -637,20 +640,20 @@ export class DomOverlayEngine {
         this.syncPointers(layer, elementRect, now);
         this.syncPings(layer, elementRect);
 
-        for (const pointer of remoteStore.pointers.values()) {
+        for (const pointer of this.store.pointers.values()) {
             if (now - pointer.lastSeenAt < INTERPOLATION_DELAY_MS) { this.wake(); break; }
         }
     }
 
     private syncPointers(layer: Layer, elementRect: RectLike, now: number): void {
         for (const [id, element] of layer.pointerEls) {
-            if (!remoteStore.pointers.has(id)) {
+            if (!this.store.pointers.has(id)) {
                 element.remove();
                 layer.pointerEls.delete(id);
             }
         }
 
-        for (const pointer of remoteStore.pointers.values()) {
+        for (const pointer of this.store.pointers.values()) {
             let element = layer.pointerEls.get(pointer.id);
             if (!element) {
                 element = this.createPointerElement(pointer);
@@ -667,14 +670,14 @@ export class DomOverlayEngine {
     }
 
     private syncPings(layer: Layer, elementRect: RectLike): void {
-        const liveKeys = new Set(remoteStore.pings.map(ping => ping.key));
+        const liveKeys = new Set(this.store.pings.map(ping => ping.key));
         for (const [key, element] of layer.renderedPings) {
             if (!liveKeys.has(key)) {
                 element.remove();
                 layer.renderedPings.delete(key);
             }
         }
-        for (const ping of remoteStore.pings) {
+        for (const ping of this.store.pings) {
             if (layer.renderedPings.has(ping.key)) continue;
             const element = document.createElement("div");
             element.className = "lh-ping";
@@ -692,4 +695,5 @@ export class DomOverlayEngine {
     }
 }
 
+export const hostLayer = new DomOverlayEngine(hostStore);
 export const overlayEngine = new DomOverlayEngine();

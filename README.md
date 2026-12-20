@@ -1,4 +1,4 @@
-# LookHere 0.2.0
+# LookHere 0.2.1
 
 Point at a friend's Discord stream with **Left Shift**. The streamer sees your cursor over their shared desktop or app. Other LookHere viewers see it in Discord. A click sends a visual ping. You never control the streamer's mouse.
 

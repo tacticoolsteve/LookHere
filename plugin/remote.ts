@@ -172,4 +172,5 @@ class RemoteStore {
     }
 }
 
+export const hostStore = new RemoteStore();
 export const remoteStore = new RemoteStore();

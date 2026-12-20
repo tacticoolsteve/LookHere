@@ -2,7 +2,7 @@ import { Logger } from "@utils/Logger";
 
 import { isAccessMode, type AccessMode, type CreateSessionResponse, type SessionConfig, type ViewerInfo } from "./protocol";
 import { LookHereNative, RelayHttpError, relayRequest } from "./relay";
-import { remoteStore } from "./remote";
+import { hostStore } from "./remote";
 import { connectRoom, retryDelay, type RoomCloseInfo, type RoomSocket } from "./roomSocket";
 import { settings } from "./settings";
 import type { StreamIdentity, StreamTargetInfo } from "./streamContext";
@@ -181,7 +181,7 @@ class HostManager {
             this.config = { ...created.config };
             this.wsUrl = created.wsUrl;
             this.wsAttempt = 0;
-            remoteStore.setCursorTimeout(this.config.cursorTimeoutMs);
+            hostStore.setCursorTimeout(this.config.cursorTimeoutMs);
             this.connectSocket(gen, conn);
         }).catch(error => {
             if (gen !== this.streamGen || conn !== this.connGen || !this.active) return;
@@ -270,8 +270,8 @@ class HostManager {
                 this.joinCode = typeof message.joinCode === "string" ? message.joinCode : this.joinCode;
                 this.viewers = new Map((message.viewers ?? []).map((v: ViewerInfo) => [v.id, v]));
                 this.pointingCount = Number(message.pointingCount) || 0;
-                remoteStore.setViewers(this.viewers.values());
-                remoteStore.replacePointers(Array.isArray(message.pointers) ? message.pointers : [], Date.now());
+                hostStore.setViewers(this.viewers.values());
+                hostStore.replacePointers(Array.isArray(message.pointers) ? message.pointers : [], Date.now());
                 this.publish();
                 if (this.overlayDesired && !this.overlayActive) this.launchOverlay();
                 return;
@@ -285,14 +285,14 @@ class HostManager {
                 const viewer = message.viewer as ViewerInfo | undefined;
                 if (!viewer?.id) return;
                 this.viewers.set(viewer.id, viewer);
-                remoteStore.upsertViewer(viewer);
+                hostStore.upsertViewer(viewer);
                 this.publish();
                 return;
             }
             case "leave": {
                 if (typeof message.id !== "string") return;
                 this.viewers.delete(message.id);
-                remoteStore.removeViewer(message.id);
+                hostStore.removeViewer(message.id);
                 this.publish();
                 return;
             }
@@ -305,7 +305,7 @@ class HostManager {
                 return;
             }
             case "clear": {
-                remoteStore.clearPointers();
+                hostStore.clearPointers();
                 if (this.pointingCount !== 0) {
                     this.pointingCount = 0;
                     this.publish();
@@ -313,15 +313,15 @@ class HostManager {
                 return;
             }
             case "p": {
-                if (typeof message.id === "string") remoteStore.updatePointer(message.id, message.x, message.y, Date.now());
+                if (typeof message.id === "string") hostStore.updatePointer(message.id, message.x, message.y, Date.now());
                 return;
             }
             case "h": {
-                if (typeof message.id === "string") remoteStore.hidePointer(message.id);
+                if (typeof message.id === "string") hostStore.hidePointer(message.id);
                 return;
             }
             case "ping": {
-                if (typeof message.id === "string") remoteStore.addPing(message.id, message.x, message.y, Number(message.n) || 0, Date.now());
+                if (typeof message.id === "string") hostStore.addPing(message.id, message.x, message.y, Number(message.n) || 0, Date.now());
                 return;
             }
             default:
@@ -339,13 +339,13 @@ class HostManager {
         if (typeof source.cursorTimeoutMs === "number" && Number.isFinite(source.cursorTimeoutMs)) {
             this.config.cursorTimeoutMs = Math.max(1000, Math.min(10000, Math.floor(source.cursorTimeoutMs)));
         }
-        remoteStore.setCursorTimeout(this.config.cursorTimeoutMs);
+        hostStore.setCursorTimeout(this.config.cursorTimeoutMs);
     }
 
     private handleClose(gen: number, conn: number, info: RoomCloseInfo): void {
         if (gen !== this.streamGen || conn !== this.connGen) return;
         this.ws = null;
-        remoteStore.clearPointers();
+        hostStore.clearPointers();
         this.pointingCount = 0;
 
         if (info.code === 4001 && info.reason === "replaced") {
@@ -402,7 +402,7 @@ class HostManager {
 
     clearPointers(): void {
         if (!this.active || !this.ws) return;
-        remoteStore.clearPointers();
+        hostStore.clearPointers();
         this.ws.send({ t: "clear" });
         if (this.pointingCount !== 0) {
             this.pointingCount = 0;
@@ -558,7 +558,7 @@ class HostManager {
         this.overlayActive = false;
         this.overlayError = null;
         this.overlayDesired = false;
-        remoteStore.reset();
+        hostStore.reset();
         this.publish();
     }
 

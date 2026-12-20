@@ -1,7 +1,5 @@
-LookHere 0.2.0 for Windows x64
+LookHere 0.2.1 for Windows x64
 
-Download LookHere-Setup.exe, quit Discord from the system tray, and open Plugin in LookHere to install or repair the Vencord build. Both people need LookHere. Hold Left Shift over a stream to point and left-click to ping.
+You can now hold Left Shift to point at a friend's stream while sharing your own. Hosting and viewing have independent connections and pointer layers. Stopping either stream keeps the other session running.
 
-This release adds a native launcher, GitHub updates, automatic secure relay configuration, client-area mapping, a manual region picker and smaller overlay drawing surfaces. The bundled Vencord build is based on 1.15.22.
-
-Use borderless mode in games. Automatic source detection depends on Discord metadata. Select a monitor or region if alignment is off. A pre-existing custom Vencord build requires integration in its own source checkout.
+Quit Discord from the tray, open LookHere → Updates and update the Vencord plugin. New users can run LookHere-Setup.exe and choose Plugin → Install and enable.
