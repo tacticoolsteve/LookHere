@@ -62,7 +62,7 @@ static class Test
         File.Delete(Install.Patcher);
         File.WriteAllText(Install.Overlay, "corrupt");
         Apply();
-        Assert(File.Exists(Install.Patcher) && Install.VersionOf("overlay") == "0.2.1", "repair");
+        Assert(File.Exists(Install.Patcher) && Install.VersionOf("overlay") == "0.2.2", "repair");
         File.WriteAllText(Install.Overlay, "old");
         File.AppendAllText(Path.Combine(Install.App, "Plugin.zip"), "corrupt");
         try { Apply(); throw new Exception("Corrupt download accepted"); }
@@ -87,13 +87,15 @@ static class Test
         File.WriteAllText(standard, "// Standalone: false");
         try { Apply(); throw new Exception("Unexpected replacement of custom build"); }
         catch (IOException) { Assert(File.ReadAllText(file) == originalLoader && !File.Exists(Install.Overlay), "unrelated custom build protected"); }
-        using var app = new Form { StartPosition = FormStartPosition.Manual, Location = new Point(100, 110), ClientSize = new Size(740, 410) };
+        using var app = new Form { Text = "LookHere test window", StartPosition = FormStartPosition.Manual, Location = new Point(100, 110), ClientSize = new Size(740, 410) };
         app.Show();
-        bool Matches() => CaptureArea.Client(app.Handle, Environment.ProcessId) == app.RectangleToScreen(app.ClientRectangle);
-        Assert(Matches(), "native client bounds");
-        app.Location = new Point(30, 50);
-        app.ClientSize = new Size(650, 350);
-        Assert(Matches(), "client move and resize");
+        bool FrameMatches() => CaptureArea.Frame(app.Handle, Environment.ProcessId) is Rectangle frame
+            && frame.Contains(app.RectangleToScreen(app.ClientRectangle)) && frame.Width <= app.Width && frame.Height <= app.Height;
+        Assert(FrameMatches(), "window frame bounds cover client area");
+        Assert(CaptureArea.WindowForProcess(Environment.ProcessId, "LookHere test window") == app.Handle, "process window lookup by title");
+        Assert(CaptureArea.WindowForProcess(Environment.ProcessId, "") == app.Handle, "process window lookup by size");
+        app.Location = new Point(200, 160);
+        Assert(FrameMatches(), "window frame follows the window");
         foreach (var n in new[] { 0d, .25, .5, .75, 1d })
             foreach (var w in new[] { 1080, 1920, 3440, 3840, 5120 })
                 if (Math.Abs(CaptureArea.Pixel(n, w) - Math.Min(n * w, w - 1)) > .01) throw new Exception("pixel");

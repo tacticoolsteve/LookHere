@@ -1,4 +1,4 @@
-# LookHere 0.2.1
+# LookHere 0.2.2
 
 Point at a friend's Discord stream with **Left Shift**. The streamer sees your cursor over their shared desktop or app. Other LookHere viewers see it in Discord. A click sends a visual ping. You never control the streamer's mouse.
 
@@ -8,10 +8,10 @@ Point at a friend's Discord stream with **Left Shift**. The streamer sees your c
 
 ## Install on Windows x64
 
-1. Both the streamer and anyone who wants to point need the Windows desktop version of Discord and LookHere. Right-click Discord in the system tray and choose **Quit Discord**.
+1. Both the streamer and anyone who wants to point need the Windows desktop version of Discord and LookHere.
 2. Run **LookHere-Setup.exe**. It installs the launcher and bundled packages for your account. No separate .NET runtime, terminal or server setup is needed.
-3. Open **Plugin → Install and enable** and confirm the Vencord installation. This step is also how you upgrade an older LookHere installation. If Discord is missing, use the Discord download button first.
-4. Choose **Launch Discord**. You can close the launcher while playing. The plugin starts the overlay when you share and closes it when the stream ends.
+3. Open **Plugin → Install and enable** and confirm the Vencord installation. LookHere closes Discord, connects it to the bundled Vencord build and starts Discord again. This step is also how you upgrade an older LookHere installation. If Discord is missing, use the Discord download button first.
+4. LookHere starts Discord for you. You can close the launcher while playing. The plugin starts the overlay when you share and closes it when the stream ends.
 
 The portable ZIP skips the shortcut and Windows installer steps. Extract the whole folder to a writable location. Connecting to Discord still installs the plugin and overlay for your Windows account. The individual EXEs and Plugin.zip in Releases are updater assets.
 
@@ -32,15 +32,15 @@ Choose **Overlay** with Discord closed, then **Save changes**. The app uses one 
 
 | Capture mode | When to use it |
 | --- | --- |
-| Automatic | Uses a shared window handle or PID for the client area. Resolves a screen source ID to a display when available. The selected monitor is the fallback for unknown screens. |
+| Automatic | Uses the visible window frame (title bar and borders included, as recorded in the stream) for a shared window, or the largest window of the shared process when Discord reports only a PID. Resolves a screen source ID to a display when available. The selected monitor is the fallback for unknown screens. |
 | Monitor | Force the full display. The primary is first, then displays are sorted by horizontal and vertical position. |
 | Custom region | Select the monitor and drag around the exact captured area, including any captured window chrome. Esc cancels. The rectangle stays fixed until you select it again. |
 
-A minimized or inaccessible app can hide the overlay until its client area returns. If Discord exposes the wrong window in a multi-window app, switch to a manual mode. If the capture includes a title bar, crops, or black padding encoded **inside** the video, automatic placement can be off. LookHere never analyzes screen pixels. Re-select a region after moving the target or changing the display layout. Use **borderless fullscreen** or windowed mode. Exclusive fullscreen, protected games and capture tools that ignore Windows capture exclusion can hide or duplicate pointers. There is no game injection or anti-cheat bypass.
+A minimized or inaccessible app can hide the overlay until its window is visible again. If Discord exposes the wrong window in a multi-window app, switch to a manual mode. If the capture includes a title bar, crops, or black padding encoded **inside** the video, automatic placement can be off. LookHere never analyzes screen pixels. Re-select a region after moving the target or changing the display layout. Use **borderless fullscreen** or windowed mode. Exclusive fullscreen, protected games and capture tools that ignore Windows capture exclusion can hide or duplicate pointers. There is no game injection or anti-cheat bypass.
 
 ## Updates, repair and removal
 
-The launcher checks the latest stable GitHub Release when opened. **Updates** shows installed and available versions, notes and download progress. Install individually or opt into automatic installation. Quit Discord before applying plugin updates. If files are busy, quit the app and retry. Launcher updates run in a separate process and require a successful startup signal. The launcher checks the release tag, official URLs, protocol and minimum launcher version, and compares SHA-256 digests against GitHub asset metadata and the manifest. This trust model depends on the repository and GitHub account staying secure. Builds are unsigned.
+The launcher checks the latest stable GitHub Release when opened. **Updates** shows installed and available versions, notes and download progress. Install individually or opt into automatic installation. The launcher downloads and verifies every file first, then closes Discord, applies plugin, overlay or setup changes and starts Discord again. Repair and Remove do the same. If Discord or the overlay does not close, quit it from the system tray and retry. Launcher updates run in a separate process and require a successful startup signal. The launcher checks the release tag, official URLs, protocol and minimum launcher version, and compares SHA-256 digests against GitHub asset metadata and the manifest. This trust model depends on the repository and GitHub account staying secure. Builds are unsigned.
 
 An incomplete download cannot replace installed files. File changes use same-volume staging and backups for rollback on errors. A power failure during a multi-file change may require **Plugin → Repair**. The cached packages allow offline repair. Reinstall the setup package if the cache or launcher is damaged. Repair after a Discord upgrade if the plugin disappears.
 

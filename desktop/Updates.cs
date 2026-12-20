@@ -93,10 +93,12 @@ static class Updates
     }
 
     // The cache travels with the launcher. Repair works offline after a successful update.
-    public static async Task Apply(string[] keys, Release? remote, bool enable, Action<double> report)
+    // With restartDiscord, plugin and overlay changes close Discord first and start it again afterwards.
+    // Returns true when Discord was closed and restarted.
+    public static async Task<bool> Apply(string[] keys, Release? remote, bool enable, Action<double> report, bool restartDiscord = false)
     {
         var local = Release.Parse(File.ReadAllBytes(Bundle));
-        using var batch = new FileBatch();
+        var pending = new List<(string Key, Component Item, string File, byte[] Bytes)>();
         foreach (var key in keys)
         {
             var item = (remote ?? local).Components[key];
@@ -112,23 +114,42 @@ static class Updates
             {
                 if (keys.Length != 1) throw new InvalidOperationException("Install launcher updates separately.");
                 BeginSwap(bytes, item);
-                return;
+                return false;
             }
-            if (remote != null)
-            {
-                batch.Write(file, bytes);
-                local.Components[key] = item;
-            }
-            if (key == "plugin") Install.Plugin(batch, file, item.Version, enable);
-            else
-            {
-                batch.Write(Install.Overlay, bytes);
-                if (Install.VersionOf(key) != item.Version) throw new InvalidDataException("Unexpected overlay version.");
-            }
+            pending.Add((key, item, file, bytes));
         }
-        if (remote != null) batch.Text(Bundle, JsonSerializer.Serialize(local, JsonSerializerOptions.Web));
-        batch.Commit();
-        Install.Log("Installed " + string.Join(", ", keys));
+
+        // Every download is verified before Discord is closed, so a network error keeps it open.
+        // Discord comes back even when closing it or the file change fails part way.
+        bool shouldRestart = restartDiscord && pending.Count > 0 && Install.DiscordRunning();
+        bool restarted = false;
+        try
+        {
+            if (restartDiscord && pending.Count > 0) Install.CloseDiscord();
+            using var batch = new FileBatch();
+            foreach (var (key, item, file, bytes) in pending)
+            {
+                if (remote != null)
+                {
+                    batch.Write(file, bytes);
+                    local.Components[key] = item;
+                }
+                if (key == "plugin") Install.Plugin(batch, file, item.Version, enable);
+                else
+                {
+                    batch.Write(Install.Overlay, bytes);
+                    if (Install.VersionOf(key) != item.Version) throw new InvalidDataException("Unexpected overlay version.");
+                }
+            }
+            if (remote != null) batch.Text(Bundle, JsonSerializer.Serialize(local, JsonSerializerOptions.Web));
+            batch.Commit();
+            Install.Log("Installed " + string.Join(", ", keys));
+        }
+        finally
+        {
+            restarted = Install.RestartDiscord(shouldRestart);
+        }
+        return restarted;
     }
 
     static string Stage => Path.Combine(Install.App, "LookHere.next");

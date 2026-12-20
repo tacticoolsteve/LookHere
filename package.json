@@ -1,8 +1,8 @@
 {
   "name": "lookhere",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
-  "description": "LookHere 0.2.1 - Stop explaining. Start pointing. A Vencord plugin with a WebSocket relay and optional Windows overlay.",
+  "description": "LookHere 0.2.2 - Stop explaining. Start pointing. A Vencord plugin with a WebSocket relay and optional Windows overlay.",
   "license": "MIT",
   "type": "module",
   "engines": {

@@ -57,7 +57,7 @@ foreach($key in $files.Keys) {
     $components[$key]=[ordered]@{version=$version;protocol=1;minLauncher="0.2.0";sha256=(Get-Digest "$bundle/$file");url="https://github.com/tacticoolsteve/LookHere/releases/download/v$version/$file"}
     Copy-Item "$bundle/$file" $out
 }
-Write-Utf8 "$bundle/manifest.json" ([ordered]@{version=$version;notes=(Get-Content RELEASE.md -Raw -Encoding UTF8);components=$components}|ConvertTo-Json -Depth 6)
+Write-Utf8 "$bundle/manifest.json" ([ordered]@{version=$version;notes=[IO.File]::ReadAllText((Join-Path $PWD "RELEASE.md"), [Text.Encoding]::UTF8);components=$components}|ConvertTo-Json -Depth 6)
 Copy-Item "$bundle/manifest.json" $out
 & ./scripts/zip-folder.ps1 -Source $bundle -Destination "$out/LookHere-Portable.zip"
 $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe","${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1

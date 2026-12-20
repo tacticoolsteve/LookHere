@@ -160,17 +160,138 @@ static class Install
         catch (JsonException) { return null; }
     }
 
-    public static void RequireClosed()
+    static bool Ours(Process p)
     {
-        foreach (var name in new[] { "Discord", "DiscordPTB", "DiscordCanary", "LookHereOverlay" })
+        try { return p.MainModule?.FileName?.StartsWith(Local + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) == true; }
+        catch { return false; }
+    }
+
+    static bool Exited(Process p)
+    {
+        try { return p.HasExited; }
+        catch { return true; }
+    }
+
+    static List<Process> DiscordProcesses()
+    {
+        var list = new List<Process>();
+        foreach (var name in new[] { "Discord", "DiscordPTB", "DiscordCanary" })
         {
-            foreach (var p in Process.GetProcessesByName(name))
+            Process[] found;
+            try { found = Process.GetProcessesByName(name); } catch { continue; }
+            foreach (var p in found)
             {
-                using (p)
-                    if (p.MainModule?.FileName?.StartsWith(Local + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) == true)
-                        throw new IOException("Quit Discord from the system tray and stop sharing before applying changes.");
+                if (Ours(p)) list.Add(p);
+                else p.Dispose();
             }
         }
+        return list;
+    }
+
+    static List<Process> OverlayProcesses()
+    {
+        var list = new List<Process>();
+        Process[] found;
+        try { found = Process.GetProcessesByName("LookHereOverlay"); } catch { return list; }
+        foreach (var p in found)
+        {
+            if (Ours(p)) list.Add(p);
+            else p.Dispose();
+        }
+        return list;
+    }
+
+    static bool OverlayStopped()
+    {
+        foreach (var p in OverlayProcesses())
+            using (p)
+                if (!Exited(p)) return false;
+        return true;
+    }
+
+    static bool WaitUntil(Func<bool> done, int milliseconds)
+    {
+        var timer = Stopwatch.StartNew();
+        while (timer.ElapsedMilliseconds < milliseconds)
+        {
+            if (done()) return true;
+            Thread.Sleep(100);
+        }
+        return done();
+    }
+
+    static void KillAll(IEnumerable<Process> processes)
+    {
+        foreach (var p in processes)
+        {
+            try { if (!Exited(p)) p.Kill(); } catch { /* already gone */ }
+        }
+    }
+
+    public static bool DiscordRunning()
+    {
+        var running = false;
+        foreach (var p in DiscordProcesses()) using (p) if (!Exited(p)) running = true;
+        return running;
+    }
+
+    /// <summary>Closes Discord and the overlay so their files can be replaced. Returns true when Discord was running.</summary>
+    public static bool CloseDiscord()
+    {
+        bool wasRunning = DiscordRunning();
+        if (wasRunning)
+        {
+            var processes = DiscordProcesses();
+            try
+            {
+                // Ask the windows to close first, then terminate anything that stays open.
+                foreach (var p in processes) try { if (!Exited(p) && p.MainWindowHandle != 0) p.CloseMainWindow(); } catch { }
+                if (!WaitUntil(() => processes.All(Exited), 1500))
+                {
+                    KillAll(processes);
+                    KillAll(DiscordProcesses());
+                    WaitUntil(() => !DiscordRunning(), 10000);
+                }
+            }
+            finally { foreach (var p in processes) p.Dispose(); }
+        }
+        // The overlay exits when Discord closes; stop any remaining overlay process.
+        if (!WaitUntil(OverlayStopped, 1500))
+        {
+            foreach (var p in OverlayProcesses())
+                using (p) try { if (!Exited(p)) p.Kill(); } catch { }
+            WaitUntil(OverlayStopped, 4000);
+        }
+        if (DiscordRunning() || !OverlayStopped())
+            throw new IOException("Discord or the LookHere overlay did not close. Quit Discord from the system tray and try again.");
+        return wasRunning;
+    }
+
+    public static bool LaunchDiscord()
+    {
+        try
+        {
+            var discord = Discord.Detect();
+            if (discord == null) return false;
+            discord.Launch();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log("Discord restart failed: " + ex.Message);
+            return false;
+        }
+    }
+
+    /// <summary>Starts Discord again after a change. Returns false when Discord was not running before or cannot start.</summary>
+    public static bool RestartDiscord(bool wasRunning) => wasRunning && !DiscordRunning() && LaunchDiscord();
+
+    public static void RequireClosed()
+    {
+        foreach (var p in DiscordProcesses())
+            using (p)
+                if (!Exited(p)) throw new IOException("Quit Discord from the system tray and stop sharing before applying changes.");
+        if (!OverlayStopped()) throw new IOException("Quit Discord from the system tray and stop sharing before applying changes.");
     }
 
     public static JsonObject Options()
@@ -207,7 +328,7 @@ static class Install
         using var process = Process.Start(info)!;
         if (!process.WaitForExit(90000)) { process.Kill(); process.WaitForExit(); throw new TimeoutException("Vencord setup timed out."); }
         if (process.ExitCode != 0 || discord.Managed == remove || !File.Exists(discord.Asar))
-            throw new IOException("Vencord setup failed. Fully quit Discord and run Repair.");
+            throw new IOException("Vencord setup failed. Make sure a running Discord or the LookHere overlay is fully closed, then run Repair again.");
     }
 
     public static void Plugin(FileBatch batch, string zip, string version, bool enable)

@@ -249,19 +249,32 @@ public partial class MainWindow : Window
         Row(box, "LookHere", Installed("plugin"), ActionButton(Ready ? "Repair" : "Install and enable", Setup, true));
         box = Card();
         box.Children.Add(Label("Before installing", 16, "fg", true));
-        box.Children.Add(Label("Quit Discord from the tray. Setup uses Vencord’s installer to connect Discord to a custom build with LookHere. Existing settings and themes stay in place. Third-party client modifications may violate Discord’s terms.", 14, "dim"));
+        box.Children.Add(Label("Setup uses Vencord’s installer to connect Discord to a custom build with LookHere. LookHere closes Discord to apply changes and starts it again when done. Existing settings and themes stay in place. Third-party client modifications may violate Discord’s terms.", 14, "dim"));
         Row(box, "Remove LookHere", "Keep your preferences and launcher.", ActionButton("Remove", () =>
         {
-            if (Confirm("Remove the LookHere plugin and desktop overlay?")) RunWork(() => Task.Run(() => Install.Uninstall()), "Components removed.");
+            if (Confirm("Remove the LookHere plugin and desktop overlay? LookHere closes Discord to do this and starts it again afterwards.")) RunWork(() => Task.Run(() =>
+            {
+                var shouldRestart = Install.DiscordRunning();
+                var restarted = false;
+                try { Install.CloseDiscord(); Install.Uninstall(); }
+                finally { restarted = Install.RestartDiscord(shouldRestart); }
+                return restarted ? "Removed. Discord restarted." : "Removed.";
+            }));
         }));
     }
+
+    string Component(string key) => key == "plugin" ? "Vencord plugin" : key == "overlay" ? "desktop overlay" : "launcher";
 
     bool Confirm(string text) => MessageBox.Show(this, text, "LookHere", MessageBoxButton.OKCancel, MessageBoxImage.Information) == MessageBoxResult.OK;
     void Setup()
     {
         if (discord == null) { Launch(); return; }
-        if (!Confirm("Install or repair LookHere and the desktop overlay? This connects Discord to the bundled Vencord build. Quit Discord before continuing.")) return;
-        RunWork(() => Updates.Apply(["overlay", "plugin"], null, true, Report), "Installed. Launch Discord to use LookHere.");
+        if (!Confirm("Install or repair LookHere and the desktop overlay? LookHere closes Discord, connects it to the bundled Vencord build and restarts Discord.")) return;
+        RunWork(async () =>
+        {
+            var restarted = await Updates.Apply(["overlay", "plugin"], null, true, Report, true);
+            return restarted ? "Installed. Discord restarted." : "Installed. Launch Discord to use LookHere.";
+        });
     }
     void Overlay()
     {
@@ -338,7 +351,7 @@ public partial class MainWindow : Window
         box = Card();
         Row(box, "Diagnostics", "Launcher and overlay logs are stored locally.", ActionButton("Open logs", () => Process.Start(new ProcessStartInfo(Install.Root) { UseShellExecute = true })));
         Row(box, "Relay connection", Relay.Origin, ActionButton("Retry", () => Health()));
-        box.Children.Add(Label("If a pointer is offset, select the shared monitor or drag a custom region. Use borderless mode for games. If Discord updates and LookHere disappears, quit Discord and choose Repair on the Plugin tab.", 14, "dim"));
+        box.Children.Add(Label("If a pointer is offset, select the shared monitor or drag a custom region. Use borderless mode for games. If Discord updates and LookHere disappears, choose Repair on the Plugin tab. Repair closes and restarts Discord for you.", 14, "dim"));
     }
 
     void Error(Exception ex)
@@ -393,7 +406,11 @@ public partial class MainWindow : Window
             if (automatic && Flag("auto") && pending.Length > 0 && !busy && !lifetime.IsCancellationRequested)
             {
                 if (pending.Contains("launcher")) Update("launcher");
-                else RunWork(() => Updates.Apply(pending, latest, false, Report), "Updates installed. Restart Discord.");
+                else RunWork(async () =>
+                {
+                    var restarted = await Updates.Apply(pending, latest, false, Report, true);
+                    return restarted ? "Updates installed. Discord restarted." : "Updates installed. Open Discord to use them.";
+                });
             }
         }
         catch (Exception ex) { checkResult = "No compatible manifest found. Try again later."; Install.Log(ex.Message); }
@@ -401,8 +418,17 @@ public partial class MainWindow : Window
     }
 
     void Report(double n) => Dispatcher.InvokeAsync(() => Progress.Value = n);
-    void Update(string key) => RunWork(() => Updates.Apply([key], latest, false, Report), "Updated " + key + ". Restart Discord.", key == "launcher");
-    async void RunWork(Func<Task> work, string success, bool restart = false)
+    void Update(string key)
+    {
+        var name = Component(key);
+        RunWork(async () =>
+        {
+            var restarted = await Updates.Apply([key], latest, false, Report, key != "launcher");
+            return "Updated the " + name + "." + (restarted ? " Discord restarted." : " Open Discord to use it.");
+        }, key == "launcher");
+    }
+
+    async void RunWork(Func<Task<string>> work, bool restart = false)
     {
         if (busy) return;
         busy = true;
@@ -412,7 +438,7 @@ public partial class MainWindow : Window
         Notice.Text = "Preparing files…";
         try
         {
-            await Task.Run(work);
+            var success = await Task.Run(work);
             if (restart) { exit = true; Close(); return; }
             options = Install.Options();
             savedOptions = options.DeepClone().AsObject();

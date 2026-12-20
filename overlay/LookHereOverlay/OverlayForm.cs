@@ -201,19 +201,12 @@ internal sealed class OverlayForm : Form
     private Rectangle ComputeTargetBounds()
     {
         if (_payload.Region is Rectangle region) return region;
-        if (_window != 0 && NativeMethods.IsWindow(_window))
-            return CaptureArea.Client(_window, _payload.Pid) ?? Rectangle.Empty;
+        // Frame validates the process, so a reused handle or a closed window falls through to a new lookup.
+        if (_window != 0 && CaptureArea.Frame(_window, _payload.Pid) is Rectangle cached) return cached;
         if (_payload.Pid is int pid)
         {
-            try
-            {
-                using var process = Process.GetProcessById(pid);
-                _window = process.MainWindowHandle;
-                return CaptureArea.Client(_window, pid) ?? Rectangle.Empty;
-            }
-            catch (ArgumentException) { return Rectangle.Empty; }
-            catch (InvalidOperationException) { return Rectangle.Empty; }
-            catch (System.ComponentModel.Win32Exception) { return Rectangle.Empty; }
+            _window = CaptureArea.WindowForProcess(pid, _payload.WindowTitle);
+            return CaptureArea.Frame(_window, pid) ?? Rectangle.Empty;
         }
         return _payload.Hwnd != 0 ? Rectangle.Empty : ResolveFallbackScreen().Bounds;
     }
