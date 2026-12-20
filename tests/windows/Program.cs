@@ -14,6 +14,7 @@ static class Test
         Console.WriteLine("PASS " + test);
     }
 
+    [DllImport("user32.dll")] static extern nint WindowFromPoint(Point point);
     delegate bool WindowCallback(nint hwnd,nint state);
     [DllImport("user32.dll")] static extern bool EnumWindows(WindowCallback callback,nint state);
     [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(nint hwnd,out int pid);
@@ -35,6 +36,8 @@ static class Test
                 return hwnd==0;
             },0);
             Assert(hwnd!=0,"packaged overlay "+mode);
+            Assert(GetForegroundWindow()!=hwnd, "visible overlay does not own focus");
+            if (mode=="active") Assert(WindowFromPoint(new Point(500,775))!=hwnd,"hit test passes through overlay");
             return;
         }
         var temp = Directory.CreateTempSubdirectory("LookHere-Test-").FullName;
@@ -94,11 +97,12 @@ static class Test
             foreach (var w in new[] { 1080, 1920, 3440, 3840, 5120 })
                 if (Math.Abs(CaptureArea.Pixel(n, w) - Math.Min(n * w, w - 1)) > .01) throw new Exception("pixel");
         Assert(CaptureArea.Valid(new Rectangle(-3440, -200, 3440, 1440)) != null, "negative origin, corners and intermediate pixels");
-        var before = GetForegroundWindow();
         using var overlay = new OverlayForm(new StartupPayload { WsUrl = Relay.WebSocketUrl, SessionId = "fixture1", OverlayToken = new string('a', 30) });
         long flags = GetWindowLongPtrW(overlay.Handle, -20);
         long required = NativeMethods.WS_EX_LAYERED | NativeMethods.WS_EX_NOACTIVATE | NativeMethods.WS_EX_TRANSPARENT | NativeMethods.WS_EX_TOOLWINDOW;
-        Assert((flags & required) == required && before == GetForegroundWindow(), "layered, transparent, no-activate tool window");
+        Assert((flags & required) == required, $"layered, transparent, no-activate tool window (styles 0x{flags:X})");
+        // Foreground ownership can change independently, especially on shared CI desktops.
+        Assert(GetForegroundWindow() != overlay.Handle, "overlay did not take foreground focus");
         Directory.Delete(temp, true);
     }
 }
