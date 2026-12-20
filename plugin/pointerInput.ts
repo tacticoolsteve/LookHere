@@ -26,6 +26,7 @@ export class PointerInputController {
     private lastSentAt = 0;
     private sendTimer: number | null = null;
     private heartbeatTimer: number | null = null;
+    private ringTimer: number | null = null;
     private lastDenySeq = 0;
 
     private readonly onKeyDown = (event: KeyboardEvent) => {
@@ -144,6 +145,7 @@ export class PointerInputController {
                 this.suspendedUntilRelease = false;
                 this.lastSentAt = 0;
                 this.startHeartbeat();
+                this.showCannotPointHint();
                 this.queueFromLastPos();
             }
             if (event) event.preventDefault();
@@ -202,6 +204,36 @@ export class PointerInputController {
         if (this.pendingPos) this.scheduleSend();
     }
 
+    /** Local toast that tells a viewer why holding the hotkey does not show a pointer. */
+    private showCannotPointHint(): void {
+        const state = this.viewerState;
+        if (!state?.active || state.canPoint) return;
+        let text: string;
+        if (!state.config.enabled) text = "Pointers are paused by the streamer.";
+        else if (state.config.access === "locked") text = "Pointers are locked by the streamer.";
+        else if (!state.hostConnected) text = "Waiting for the streamer's LookHere session…";
+        else if (state.codeRequired) text = "Enter the invite code to point.";
+        else if (state.status !== "connected") text = state.error ?? "Connecting to LookHere…";
+        else text = "Pointing is not available right now.";
+        overlayEngine.showLocalToast(text);
+    }
+
+    /** Local ring feedback for a frame that was just accepted by the socket. Only the viewer sees it. */
+    private markPointerSent(): void {
+        if (this.lastClientPos) {
+            overlayEngine.setSelfPointer(this.lastClientPos.x, this.lastClientPos.y, true);
+        }
+        if (this.ringTimer !== null) clearTimeout(this.ringTimer);
+        const timeout = Number(this.viewerState?.config.cursorTimeoutMs);
+        const hideAfter = (Number.isFinite(timeout) ? Math.max(1000, Math.min(10000, timeout)) : 2500) + 250;
+        // The relay hides a pointer that stops moving after cursorTimeoutMs. Hide the ring at the
+        // same time so it never shows "pointing" while other people see no pointer.
+        this.ringTimer = window.setTimeout(() => {
+            this.ringTimer = null;
+            overlayEngine.setSelfPointer(0, 0, false);
+        }, hideAfter);
+    }
+
     private flushSend(force: boolean): void {
         if (!this.pendingPos) return;
         if (!this.hotkeyDown || this.suspendedUntilRelease || !this.viewerState?.active || !this.viewerState.canPoint) {
@@ -217,6 +249,9 @@ export class PointerInputController {
             this.shown = true;
             this.lastSentPos = pos;
             this.lastSentAt = now;
+            this.markPointerSent();
+        } else {
+            overlayEngine.setSelfPointer(0, 0, false);
         }
     }
 
@@ -235,7 +270,12 @@ export class PointerInputController {
             clearTimeout(this.sendTimer);
             this.sendTimer = null;
         }
+        if (this.ringTimer !== null) {
+            clearTimeout(this.ringTimer);
+            this.ringTimer = null;
+        }
         this.pendingPos = null;
+        overlayEngine.setSelfPointer(0, 0, false);
         if (this.shown) {
             viewerManager.sendHide();
             this.shown = false;

@@ -18,6 +18,7 @@ The release has four parts:
 ## Features
 
 - **Viewer pointers:** Hold a hotkey while hovering over the stream video. Your pointer appears for everyone in the session.
+- **Pointing feedback:** While you hold the hotkey over the video, a small ring in your color shows around your cursor. Only you see this ring; other people see your normal pointer.
 - **Real-time sync:** Pointer frames go over WebSocket at up to about 26 Hz. The in-Discord layer uses a 90 ms interpolation buffer for smooth movement; the Windows overlay smooths movement locally.
 - **Colors and names:** Each viewer gets a unique color from a 32-color palette, plus their Discord display name. Label text switches between dark and white for contrast.
 - **Click pings:** Left-click while pointing to send an expanding ring at that spot. You also see your own ping immediately.
@@ -191,9 +192,9 @@ If there is no session yet or the relay is busy, the menu shows the status and a
 
 1. Watch a stream in the same voice channel while LookHere is enabled in settings.
 2. LookHere joins the session automatically and matches the stream's owner. The host and viewer must use the same Relay URL.
-3. Move the mouse over the stream video and **hold your hotkey** (default: Left Shift). A pointer is sent only while the hotkey matches exactly and you have permission to point.
+3. Move the mouse over the stream video and **hold your hotkey** (default: Left Shift). A pointer is sent only while the hotkey matches exactly and you have permission to point. While pointing is active, a small ring in your color shows around your cursor on the video. Only you see this ring. It hides when your pointer hides (for example when you stop moving for the pointer timeout).
 4. **Left-click** while pointing to send a click ping.
-5. Release the hotkey to hide your pointer. Your own pointer is not drawn inside the video; your normal OS cursor shows where you are.
+5. Release the hotkey to hide your pointer. Your own arrow pointer is not drawn inside the video; your normal OS cursor shows where you are. If you hold the hotkey while pointing is not allowed (paused, locked, invite code needed or pointer limit reached), a short message on the video tells you why.
 
 If the streamer chose **Invite code only**, a small LookHere box appears at the top-left of the video. Enter the 8-character code and select **Join**. The box hides after the code is accepted.
 
@@ -274,7 +275,7 @@ npm run install:overlay
 
 ## Share with a friend (Windows)
 
-`npm run build:share` packs a copy of the Vencord build in `.vencord-ref` for another Windows PC. It writes two zip files to `release/`:
+`npm run build:share` packs a copy of the Vencord build in `.vencord-ref` for another Windows PC. It writes two zip files to `release/`. Add `-- --relay-url https://your-relay.example.com` (or set `LOOKHERE_RELAY_URL`) to put the relay address in the plugin package; the installer then turns LookHere on and sets the Relay URL for your friend:
 
 - `LookHere-0.1.0-Plugin-win64.zip` (3.3 MB): the Vencord 1.15.22 build with LookHere, the official `VencordInstallerCli.exe`, `Install LookHere.cmd`, `Uninstall LookHere.cmd`, and `README.txt` for your friend. No Node.js, Git, or Vencord source is needed on the friend's PC.
 - `LookHere-0.1.0-Overlay-win64.zip` (41.5 MB; the exe inside is about 47 MB): the optional `LookHereOverlay.exe` and `Install Overlay.cmd`.
@@ -282,16 +283,17 @@ npm run install:overlay
 What `Install LookHere.cmd` does:
 
 1. Checks for a Discord desktop install with an `app.asar` under `%LOCALAPPDATA%` (`Discord`, `DiscordPTB` or `DiscordCanary`). If none is found, it stops before copying files.
-2. Copies `payload\dist` and the installer to `%LOCALAPPDATA%\LookHere\Vencord`, then runs `VencordInstallerCli.exe --install --branch auto` with `VENCORD_USER_DATA_DIR` set to that folder and `VENCORD_DEV_INSTALL=1`. The official installer writes an `app.asar` that loads `%LOCALAPPDATA%\LookHere\Vencord\dist\patcher.js` and closes and reopens Discord if it was running. It needs no network. If the patch fails on a fresh install, the copied folder is removed.
-3. Prints the next steps: enable **LookHere** in Vencord plugins, set **Relay URL**, then restart Discord.
+2. Copies `payload\dist` and the installer to `%LOCALAPPDATA%\LookHere\Vencord`. If the package has `relay-url.txt` (written by `build:share --relay-url`), it merges `plugins.LookHere.enabled = true` and `plugins.LookHere.relayUrl` into `%APPDATA%\Vencord\settings\settings.json` and `%LOCALAPPDATA%\LookHere\Vencord\settings\settings.json`, keeps other settings and saves a `settings.json.lookhere-backup` copy when a settings file already exists. Both folders are needed: the installer starts Discord with `VENCORD_USER_DATA_DIR` set to its folder, while a normal Discord start reads `%APPDATA%\Vencord`. It writes the settings again after the installer returns, in case a running Discord saved its old settings while closing.
+3. Runs `VencordInstallerCli.exe --install --branch auto` with `VENCORD_USER_DATA_DIR` set to `%LOCALAPPDATA%\LookHere\Vencord` and `VENCORD_DEV_INSTALL=1`. The official installer writes an `app.asar` that loads `%LOCALAPPDATA%\LookHere\Vencord\dist\patcher.js` and closes and reopens Discord if it was running. It needs no network. If the patch fails on a fresh install, the copied folder is removed.
+4. Prints the next steps: when the package has `relay-url.txt`, LookHere is already on and set; close Discord fully and start it again. Without `relay-url.txt`, the friend must enable **LookHere**, set **Relay URL** and restart Discord.
 
 `Uninstall LookHere.cmd` checks the newest `app.asar` of each Discord branch for the LookHere patcher path. If one is patched, it runs `VencordInstallerCli.exe --uninstall --branch <that branch>` to restore vanilla Discord. If none is patched (for example after a Discord update replaced `app.asar`, or when LookHere was never installed), it skips that step. In both cases it removes `%LOCALAPPDATA%\LookHere\Vencord` and `LookHereOverlay.exe`. Vencord settings in `%APPDATA%\Vencord` are kept. If the friend already had Vencord, they install it again from vencord.dev after uninstalling.
 
-`npm run test:share` runs these scripts against a temporary `LOCALAPPDATA` with a fake Discord folder.
+`npm run test:share` runs these scripts against temporary `LOCALAPPDATA` and `APPDATA` folders with a fake Discord install. It also checks that the installer merges the LookHere settings without removing other Vencord settings.
 
 Notes for sharing:
 
-- Before you send the zip, put the relay online once (see [Deploy the relay to Render](#deploy-the-relay-to-render)) and send its URL together with the zip. Both people must set that same Relay URL in Vencord → LookHere settings and restart Discord once. The default `http://127.0.0.1:8787` only works on a local PC. The relay is not in the zip.
+- Before you send the zip, put the relay online once (see [Deploy the relay to Render](#deploy-the-relay-to-render)), then build the package with `npm run build:share -- --relay-url https://your-relay.onrender.com`. Your friend then only needs to run `Install LookHere.cmd` and restart Discord. Both people must use the same Relay URL. If you build without `--relay-url`, send the URL with the zip and the friend must set it in Vencord → LookHere settings and restart Discord. The default `http://127.0.0.1:8787` only works on a local PC. The relay is not in the zip.
 - The plugin zip fits a normal Discord upload. The overlay zip is large; send it only if the friend will stream and wants pointers over the shared window.
 - The build targets the main Discord desktop install found in `%LOCALAPPDATA%` (stable, then Canary, then PTB, via `--branch auto`). Discord updates can remove the patch; run `Install LookHere.cmd` again.
 - The package includes the GPL-3.0 license texts for Vencord and the Vencord Installer in `payload\licenses`.
@@ -370,7 +372,7 @@ Manual checks also used `.vencord-ref` (a Vencord checkout) and extracted Discor
   - Vencord's full `tsc --noEmit` currently exits with an upstream conflict between `standalone-electron-types` and `electron` type definitions. That conflict is unrelated to LookHere and also appears without the plugin.
 - Overlay: `dotnet build` and the self-contained single-file publish succeed with 0 warnings and 0 errors. The exe exits cleanly with a logged error when stdin is empty or the startup payload is invalid.
 - Scripts: `install-plugin.mjs`, `build-plugin.mjs`, `build-overlay.ps1` and `install-overlay.ps1` were run; the overlay install script was tested against a temporary destination path.
-- Share package: `npm run build:share` produced both zips. `npm run test:share` used a temporary `LOCALAPPDATA` with a fake Discord install: the install script installed the files, patched the fake `app.asar` to require `LookHere\Vencord\dist\patcher.js`, and patched a second time without error. The overlay installer copied the exe to the temporary location. The uninstall script restored the original `app.asar` and removed the installed files and overlay exe. The same flow also passed through `Install LookHere.cmd` and `Uninstall LookHere.cmd` with spaces in the folder path. A Canary-only fake install also patched and unpatch cleanly with the Canary branch. The uninstaller skipped the unpatch and still removed the files when the fake Discord was not patched by LookHere (simulated Discord update and no prior install), and the installer stopped before copying when the fake Discord folder had no `app.asar`.
+- Share package: `npm run build:share -- --relay-url https://lookhere-relay.onrender.com` produced both zips with `relay-url.txt`; `npm run test:share` also checked that the installer enables LookHere and sets the Relay URL in both Vencord settings folders, keeps another plugin's settings and an existing LookHere setting, and writes the settings backup. With `npm run test:share` against a temporary `LOCALAPPDATA` and `APPDATA` with a fake Discord install: the install script installed the files, patched the fake `app.asar` to require `LookHere\Vencord\dist\patcher.js`, and patched a second time without error. The overlay installer copied the exe to the temporary location. The uninstall script restored the original `app.asar` and removed the installed files and overlay exe. The same flow also passed through `Install LookHere.cmd` and `Uninstall LookHere.cmd` with spaces in the folder path. A Canary-only fake install also patched and unpatch cleanly with the Canary branch. The uninstaller skipped the unpatch and still removed the files when the fake Discord was not patched by LookHere (simulated Discord update and no prior install), and the installer stopped before copying when the fake Discord folder had no `app.asar`.
 
 ### What was not verified for 0.1.0
 
@@ -384,7 +386,7 @@ Manual checks also used `.vencord-ref` (a Vencord checkout) and extracted Discor
 
 ## Known limitations
 
-- **Discord UI changes:** The menu patch is tied to Discord's current self-stream menu module (`"stream-settings-audio-enable"` and its two Fragment return branches). A Discord UI update can stop the patch from applying. Vencord logs a "patch had no effect" warning in that case. The video layer also relies on Discord's `data-selenium-video-tile` attribute and falls back to call-tile videos. DOM changes may require selector updates.
+- **Discord UI changes:** The menu patch is tied to Discord's current self-stream menu module (`"stream-settings-audio-enable"` and its two Fragment return branches). A Discord UI update can stop the patch from applying. Vencord logs a "patch had no effect" warning in that case. The video layer looks for the stream video through Discord's `data-selenium-video-tile` attribute, then call-tile videos, then the largest visible video that belongs to no other participant. DOM changes may still require selector updates, and the largest-video fallback can pick the wrong video when several large videos are visible.
 - **Desktop-only native features:** The CSP relay whitelist and the Windows overlay need `native.ts`, which Vencord loads only in Discord desktop. On Vesktop or browser Vencord, the relay URL may be blocked by CSP and the overlay is unavailable. If the relay is blocked, add its origin in Vencord's CSP settings (where available) and reload.
 - **Relay URL restart:** Changing Relay URL requires a Discord restart so the startup CSP list includes the new origin.
 - **No relay session without a host:** Viewers only join once the streamer's plugin creates a session. A viewer watching before the host's LookHere is ready retries briefly and then shows a message.

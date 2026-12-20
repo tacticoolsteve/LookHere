@@ -55,10 +55,24 @@ $marker = "LookHere\\Vencord\\dist\\patcher.js"
 New-Item -ItemType Directory -Force -Path $resources, $fakeAppData | Out-Null
 [System.IO.File]::WriteAllText($appAsar, $originalAsarText, [System.Text.Encoding]::ASCII)
 
+# Existing Vencord settings must be kept when the installer turns LookHere on.
+$existingSettingsDir = Join-Path $fakeAppData "Vencord\settings"
+New-Item -ItemType Directory -Force -Path $existingSettingsDir | Out-Null
+$existingSettingsFile = Join-Path $existingSettingsDir "settings.json"
+[System.IO.File]::WriteAllText($existingSettingsFile, '{"plugins":{"OtherPlugin":{"enabled":true,"note":"keep"},"LookHere":{"holdHotkey":"KeyP"}}}', [System.Text.Encoding]::ASCII)
+
 $pluginDir = Join-Path $tempRoot "plugin folder"
 $overlayDir = Join-Path $tempRoot "overlay folder"
 Expand-Zip $pluginZip $pluginDir
 Expand-Zip $overlayZip $overlayDir
+
+$relayUrl = ""
+$relayFile = Join-Path $pluginDir "relay-url.txt"
+if (Test-Path -LiteralPath $relayFile) {
+    $relayUrl = [System.IO.File]::ReadAllText($relayFile).Trim()
+    Assert-True ($relayUrl -match '^https?://[^\s]+$') "relay-url.txt is not a valid http(s) URL: $relayUrl"
+    Assert-True ((Get-Content -Raw (Join-Path $pluginDir "README.txt")) -match "relay-url\.txt") "README.txt does not explain relay-url.txt"
+}
 
 $pluginFiles = @(
     "Install LookHere.cmd",
@@ -117,6 +131,17 @@ try {
     Assert-True ($patched.Contains($dest.Replace("\", "\\"))) "app.asar does not point at the install folder"
     Assert-True (Test-Path -LiteralPath $savedAsar) "backup _app.asar missing after install"
     Assert-True ([System.IO.File]::ReadAllText($savedAsar) -eq $originalAsarText) "backup _app.asar changed after install"
+    if ($relayUrl) {
+        $destSettings = [System.IO.File]::ReadAllText((Join-Path $dest "settings\settings.json")) | ConvertFrom-Json
+        Assert-True ($destSettings.plugins.LookHere.enabled -eq $true) "installer did not enable LookHere in the install folder settings"
+        Assert-True ($destSettings.plugins.LookHere.relayUrl -eq $relayUrl) "installer did not set the relay URL in the install folder settings"
+        $appDataSettings = [System.IO.File]::ReadAllText($existingSettingsFile) | ConvertFrom-Json
+        Assert-True ($appDataSettings.plugins.LookHere.enabled -eq $true) "installer did not enable LookHere in APPDATA settings"
+        Assert-True ($appDataSettings.plugins.LookHere.relayUrl -eq $relayUrl) "installer did not set the relay URL in APPDATA settings"
+        Assert-True ($appDataSettings.plugins.LookHere.holdHotkey -eq "KeyP") "installer overwrote an existing LookHere setting"
+        Assert-True ($appDataSettings.plugins.OtherPlugin.note -eq "keep") "installer removed another plugin's settings"
+        Assert-True (Test-Path -LiteralPath (Join-Path $existingSettingsDir "settings.json.lookhere-backup")) "installer did not back up existing settings"
+    }
 
     # 2. A second install must work when Discord is already patched.
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installScript

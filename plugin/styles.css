@@ -53,6 +53,46 @@
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(0, 0, 0, 0.12);
 }
 
+/* Local-only ring around the viewer's own cursor while the point hotkey is held. */
+.lh-self {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 0;
+    height: 0;
+    pointer-events: none;
+    z-index: 5;
+    will-change: transform;
+}
+
+.lh-self[hidden] {
+    display: none !important;
+}
+
+.lh-self-ring {
+    position: absolute;
+    left: -18px;
+    top: -18px;
+    width: 36px;
+    height: 36px;
+    border: 2.5px solid var(--lh-self-color, #5865F2);
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--lh-self-color, #5865F2) 16%, transparent);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45), 0 0 14px var(--lh-self-color, #5865F2);
+    animation: lh-self-pop 140ms ease-out;
+}
+
+@keyframes lh-self-pop {
+    from {
+        scale: 0.6;
+        opacity: 0.4;
+    }
+    to {
+        scale: 1;
+        opacity: 1;
+    }
+}
+
 .lh-ping {
     position: absolute;
     left: 0;
@@ -205,6 +245,10 @@
 @media (prefers-reduced-motion: reduce) {
     .lh-ping {
         animation-duration: 320ms;
+    }
+
+    .lh-self-ring {
+        animation: none;
     }
 }
 

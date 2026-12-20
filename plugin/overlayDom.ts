@@ -20,6 +20,8 @@ interface Layer {
     gateError: HTMLDivElement;
     toast: HTMLDivElement;
     toastTimer: number | null;
+    selfEl: HTMLDivElement;
+    selfColor: string;
     resizeObserver: ResizeObserver;
     videoListeners: Array<[string, EventListener]>;
     visible: boolean;
@@ -65,6 +67,15 @@ export class DomOverlayEngine {
                 }
                 if (node instanceof Element && (node.contains(layer.video) || node.contains(layer.root))) {
                     this.scheduleRefreshTarget(60);
+                    return;
+                }
+            }
+            // A new video can appear when the stream opens in focus view or a popout. Re-check
+            // which video is the largest one for this stream so the pointer layer follows it.
+            for (const node of mutation.addedNodes) {
+                if (node === layer.root || node === layer.selfEl) continue;
+                if (node instanceof Element && (node.tagName === "VIDEO" || node.querySelector("video"))) {
+                    this.scheduleRefreshTarget(120);
                     return;
                 }
             }
@@ -144,6 +155,49 @@ export class DomOverlayEngine {
             this.lastErrorShown = null;
         }
         this.syncGate();
+    }
+
+    /**
+     * Shows or hides the local-only ring around the viewer's own cursor while they hold the
+     * point hotkey. Other viewers and the streamer never receive this indicator.
+     */
+    setSelfPointer(clientX: number, clientY: number, visible: boolean): void {
+        const layer = this.layer;
+        if (!layer) return;
+        if (!visible || !layer.visible) {
+            layer.selfEl.hidden = true;
+            return;
+        }
+        const rect = layer.video.getBoundingClientRect();
+        if (!(rect.width > 2) || !(rect.height > 2)) {
+            layer.selfEl.hidden = true;
+            return;
+        }
+        const content: RectLike = {
+            left: rect.left + layer.localContent.left,
+            top: rect.top + layer.localContent.top,
+            width: layer.localContent.width,
+            height: layer.localContent.height
+        };
+        const inside = content.width > 0 && content.height > 0
+            && clientX >= content.left && clientX <= content.left + content.width
+            && clientY >= content.top && clientY <= content.top + content.height;
+        if (!inside) {
+            layer.selfEl.hidden = true;
+            return;
+        }
+        const color = this.viewerUi?.self?.color;
+        if (color && layer.selfColor !== color) {
+            layer.selfColor = color;
+            layer.selfEl.style.setProperty("--lh-self-color", color);
+        }
+        layer.selfEl.style.transform = `translate3d(${(clientX - rect.left).toFixed(2)}px, ${(clientY - rect.top).toFixed(2)}px, 0)`;
+        layer.selfEl.hidden = false;
+    }
+
+    /** Local toast for viewer-side feedback (for example, why pointing is not active). */
+    showLocalToast(text: string, durationMs = 2400): void {
+        this.showToast(text, durationMs);
     }
 
     /** Client-space rectangle of the stream's actual picture, excluding letterbox bars. */
@@ -260,7 +314,20 @@ export class DomOverlayEngine {
             if (attributed && attributed !== "null" && attributed !== ownerId) continue;
             fallback.push(...tile.querySelectorAll<HTMLVideoElement>("video"));
         }
-        return this.pickLargest(fallback);
+        const tileFallback = this.pickLargest(fallback);
+        if (tileFallback) return tileFallback;
+
+        // Last resort for newer Discord layouts (focus view, popouts) that do not mark the stream
+        // video as a call tile: use the largest visible video that is not owned by someone else.
+        const loose: HTMLVideoElement[] = [];
+        for (const video of document.querySelectorAll<HTMLVideoElement>("video")) {
+            if (video.closest(".lh-layer")) continue;
+            const tile = video.closest<HTMLElement>("[data-selenium-video-tile]");
+            const attributed = tile?.getAttribute("data-selenium-video-tile");
+            if (attributed && attributed !== "null" && attributed !== ownerId) continue;
+            loose.push(video);
+        }
+        return this.pickLargest(loose);
     }
 
     private refreshTarget(): void {
@@ -364,7 +431,15 @@ export class DomOverlayEngine {
         toast.setAttribute("role", "status");
         toast.hidden = true;
 
-        root.append(gate, toast);
+        // Local-only ring that tells the pointing viewer that the hotkey is active.
+        const selfEl = document.createElement("div");
+        selfEl.className = "lh-self";
+        selfEl.hidden = true;
+        const selfRing = document.createElement("div");
+        selfRing.className = "lh-self-ring";
+        selfEl.append(selfRing);
+
+        root.append(gate, toast, selfEl);
         parent.append(root);
 
         const resizeObserver = new ResizeObserver(() => this.scheduleGeometry());
@@ -394,6 +469,8 @@ export class DomOverlayEngine {
             gateError,
             toast,
             toastTimer: null,
+            selfEl,
+            selfColor: "",
             resizeObserver,
             videoListeners,
             visible: false

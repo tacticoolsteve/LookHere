@@ -31,12 +31,13 @@ Install
    If Discord is open, the installer closes it and starts it again.
    If Windows shows a second warning for VencordInstallerCli.exe,
    click "More info", then "Run anyway" again.
-5. Open Discord. Go to Settings > Vencord > Plugins and turn on
-   LookHere.
-6. Go to Settings > Vencord > LookHere and put the Relay URL in the
-   "Relay URL" box. For example: https://lookhere-relay.onrender.com
-7. Close Discord fully (also from the tray icon) and start it again.
-   LookHere needs this restart to allow the new relay address.
+5. Start Discord. The installer turned on LookHere and set its Relay
+   URL when this package includes "relay-url.txt".
+   If LookHere is not on: open Settings > Vencord > Plugins, turn on
+   LookHere, then put the Relay URL from the sender in
+   Settings > Vencord > LookHere.
+6. Close Discord fully (also from the tray icon) and start it again.
+   LookHere needs this restart to allow the relay address.
 
 Discord loads LookHere from %LOCALAPPDATA%\LookHere\Vencord.
 Do not move or delete that folder while LookHere is installed.
@@ -60,11 +61,13 @@ Streamer:
 
 Viewer:
 1. Watch the stream in the same voice channel.
-2. Move the mouse over the video and hold Left Shift. Your pointer
-   appears for the other people.
-3. Left-click while pointing to send a click ring.
-4. Release Left Shift to hide your pointer.
-5. If the streamer chose "Invite code only", type the code (like
+2. Move the mouse over the video and hold Left Shift. A small ring
+   in your color appears around your cursor while pointing is active.
+   Only you see this ring.
+3. Your pointer appears for the other people.
+4. Left-click while pointing to send a click ring.
+5. Release Left Shift to hide your pointer.
+6. If the streamer chose "Invite code only", type the code (like
    ABCD-EFGH) in the small box at the top-left of the video and
    click "Join".
 
@@ -101,6 +104,12 @@ If something does not work
   fully and start it again.
 - Connection error in the stream menu: check the Relay URL. The relay
   must be running. The streamer hosts the relay.
+- Pointers do not appear: open the stream menu on the streamer's PC.
+  "Live · 1 watching" or more means the viewer is connected. If it says
+  "0 watching", the viewer is not connected: check that both PCs use
+  the same Relay URL and that both restarted Discord after installing.
+- "Pointers are paused/locked by the streamer" appears on the video:
+  the streamer must allow pointing in the stream menu.
 - The install window shows an error: read the red text. The window
   stays open until you press a key.
 

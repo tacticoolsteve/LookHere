@@ -74,7 +74,7 @@ function checkBuild() {
     }
 }
 
-function stagePlugin(installerPath, stage) {
+function stagePlugin(installerPath, stage, relayUrl) {
     const payload = join(stage, "payload");
     const dist = join(payload, "dist");
     mkdirSync(dist, { recursive: true });
@@ -99,6 +99,10 @@ function stagePlugin(installerPath, stage) {
     copyFileSync(join(shareDir, "licenses", "Vencord-Installer-LICENSE.txt"), join(licenses, "Vencord-Installer-LICENSE.txt"));
 
     copyTextDir(shareDir, stage, { skip: ["overlay", "licenses"] });
+    if (relayUrl) {
+        // The installer uses this file to turn LookHere on and set the Relay URL for the friend.
+        writeFileSync(join(stage, "relay-url.txt"), `${relayUrl}\r\n`, "utf8");
+    }
 }
 
 function stageOverlay(stage) {
@@ -129,6 +133,32 @@ function sizeMb(path) {
     return `${(statSync(path).size / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function relayUrlFromArgs() {
+    const args = process.argv.slice(2);
+    let raw = process.env.LOOKHERE_RELAY_URL ?? "";
+    for (let i = 0; i < args.length; i++) {
+        if (args[i] === "--relay-url") raw = args[i + 1] ?? "";
+        else if (args[i].startsWith("--relay-url=")) raw = args[i].slice("--relay-url=".length);
+        else if (args[i] === "--help" || args[i] === "-h") {
+            console.log("Usage: node scripts/build-share.mjs [--relay-url https://your-relay.example.com]");
+            process.exit(0);
+        }
+    }
+    raw = raw.trim();
+    if (!raw) return null;
+    let url;
+    try {
+        url = new URL(raw);
+    } catch {
+        fail("--relay-url must be a valid http:// or https:// URL.");
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:") fail("--relay-url must start with http:// or https://.");
+    if (url.username || url.password) fail("--relay-url must not contain credentials.");
+    return url.toString().replace(/\/+$/, "");
+}
+
+const relayUrl = relayUrlFromArgs();
+
 checkBuild();
 const installerPath = await ensureInstaller();
 
@@ -139,7 +169,7 @@ const overlayZip = join(releaseDir, `LookHere-${VERSION}-Overlay-win64.zip`);
 try {
     const pluginStage = join(stagingDir, `LookHere-${VERSION}`);
     const overlayStage = join(stagingDir, `LookHere-${VERSION}-Overlay`);
-    stagePlugin(installerPath, pluginStage);
+    stagePlugin(installerPath, pluginStage, relayUrl);
     stageOverlay(overlayStage);
     zipFolder(pluginStage, pluginZip);
     zipFolder(overlayStage, overlayZip);
@@ -148,6 +178,8 @@ try {
 }
 
 console.log("");
+if (relayUrl) console.log(`Relay URL in the package: ${relayUrl} (the installer turns LookHere on and sets it).`);
+else console.log("No --relay-url given: the friend must turn on LookHere and set the Relay URL by hand.");
 console.log(`Plugin package: ${pluginZip} (${sizeMb(pluginZip)})`);
 console.log(`Overlay package: ${overlayZip} (${sizeMb(overlayZip)})`);
 console.log("Send the plugin zip to your friend. The overlay zip is optional.");
