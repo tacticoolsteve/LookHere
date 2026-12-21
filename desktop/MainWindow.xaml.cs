@@ -11,7 +11,7 @@ namespace LookHere;
 public partial class MainWindow : Window
 {
     readonly string[] pages = ["Streams", "Settings", "Updates"];
-    readonly string[] icons = ["\uE72D", "\uE713", "\uE895"];
+    readonly string[] icons = ["\uE7F4", "\uE713", "\uE895"];
     readonly StandaloneManager manager;
     readonly string prefsPath = Path.Combine(Install.Root, "launcher.json");
     readonly JsonObject prefs;
@@ -19,11 +19,9 @@ public partial class MainWindow : Window
     readonly CancellationTokenSource lifetime = new();
     JsonObject options;
     JsonObject savedOptions;
-    Discord? discord;
     Release? latest;
     int page;
     bool busy, checking, preview, exit;
-    string checkResult = "Checking GitHub Releases…";
 
     public MainWindow()
     {
@@ -33,7 +31,7 @@ public partial class MainWindow : Window
         savedOptions = options.DeepClone().AsObject();
         manager = new StandaloneManager(prefs, SavePrefs);
         manager.Changed += OnManagerChanged;
-        Build.Text = "LookHere   v" + Install.VersionOf("launcher");
+        Build.Text = "v" + Install.VersionOf("launcher");
         Theme();
         tray.DoubleClick += (_, _) => Restore();
         tray.ContextMenuStrip = new();
@@ -178,7 +176,6 @@ public partial class MainWindow : Window
     void ShowPage(int index)
     {
         page = index;
-        discord = Discord.Detect();
         Nav.Children.Clear();
         Body.Children.Clear();
         Scroll.ScrollToTop();
@@ -248,38 +245,24 @@ public partial class MainWindow : Window
     void UpdatePage()
     {
         var box = Card();
-        Row(box, "GitHub Releases", checkResult, ActionButton("Check for updates", () => Check(false), true));
         var current = Install.VersionOf("launcher");
         bool newer = latest != null && Updates.Newer("launcher", latest.Components["launcher"]);
-        Row(box, "LookHere", "App and overlay   ·   v" + current,
-            newer ? ActionButton("Update LookHere", Update, true) : Label(latest == null ? "" : "Up to date", 14, "dim"));
-        Toggle(box, "Install compatible updates automatically on launch", Flag("auto"), b => Preference("auto", b));
-        box = Card();
-        box.Children.Add(Label("Release notes", 16, "fg", true));
-        box.Children.Add(Label(latest?.Notes ?? "Notes will appear when a compatible release is available.", 14, "dim"));
+        Row(box, "LookHere - " + current, "", ActionButton("Check For Updates", () => Check(false), true));
+        if (newer) Row(box, "Update Available", latest!.Version, ActionButton("Update LookHere", Update, true));
+        Toggle(box, "Automatically Install Updates", Flag("auto"), b => Preference("auto", b));
     }
 
     void Settings()
     {
         var box = Card();
-        Body.Children.Add(Label("Pointer and overlay", 18, "fg", true));
         Pointer();
         Toggle(box, "Use the light theme", Flag("light"), b => { Preference("light", b); ShowPage(1); });
         Toggle(box, "Start LookHere with Windows", Flag("startup"), b => Preference("startup", b));
         Toggle(box, "Keep LookHere in the system tray when closed", Flag("tray"), b => Preference("tray", b));
         box = Card();
-        Row(box, "Diagnostics", "Launcher and overlay logs are stored locally.", ActionButton("Open logs", () => Process.Start(new ProcessStartInfo(Install.Root) { UseShellExecute = true })));
+        Row(box, "Diagnostics", "Launcher and overlay logs are stored locally.", ActionButton("Open Logs", () => Process.Start(new ProcessStartInfo(Install.Root) { UseShellExecute = true })));
         Row(box, "Relay connection", Relay.Origin, ActionButton("Retry", () => Health()));
         box.Children.Add(Label("For an offset pointer, check the shared source and select the video under Streams → Watch area → Custom region.", 14, "dim"));
-        if (discord?.Managed == true)
-        {
-            Row(box, "Previous Discord integration", "Quit Discord first. This restores the previous Discord loader and keeps your preferences.",
-                ActionButton("Disconnect", () => RunWork(() => Task.Run(() =>
-                {
-                    Install.Uninstall();
-                    return "Old integration removed. You can reopen Discord.";
-                }))));
-        }
     }
 
     void Error(Exception ex)
@@ -326,18 +309,18 @@ public partial class MainWindow : Window
     {
         if (checking || busy) return;
         checking = true;
-        checkResult = "Checking…";
+        if (!automatic) Notice.Text = "Checking for updates…";
         try
         {
             latest = await Updates.Latest();
-            checkResult = "Latest release   v" + latest.Version;
             if (Updates.Newer("launcher", latest.Components["launcher"]))
             {
-                Notice.Text = "LookHere update available. Open Updates for release notes.";
+                Notice.Text = "LookHere update available. Open Updates to install.";
                 if (automatic && Flag("auto") && !busy && !lifetime.IsCancellationRequested) Update();
             }
+            else if (!automatic) Notice.Text = "LookHere is up to date.";
         }
-        catch (Exception ex) { checkResult = "No compatible manifest found. Try again later."; Install.Log(ex.Message); }
+        catch (Exception ex) { if (!automatic) Notice.Text = "Could not check for updates. Try again later."; Install.Log(ex.Message); }
         finally { checking = false; if (page == 2) ShowPage(2); }
     }
 

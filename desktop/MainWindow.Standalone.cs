@@ -10,6 +10,7 @@ public partial class MainWindow
     // Controls on the Standalone page that change while the page stays open.
     TextBlock? sAccount, sLobbyText, sLobbyHint, sMessage, sHostDetail, sHostCode, sInviteCode, sViewers;
     TextBlock? sShareWindowText, sShareRegionText, sWatchStatus, sWatchError, sWatchRegionText;
+    Button? sDisconnectButton;
     TextBlock? sPluginNote, sInviteHint, sShareNote;
     Button? sSignButton, sHostButton, sManualShareButton, sCopyCodeButton, sCopyInviteButton, sStopWatchButton, sRetryWatchButton;
     Button? sUnlockCodeButton, sClearPointersButton, sNextStreamButton;
@@ -146,6 +147,14 @@ public partial class MainWindow
         sPluginNote = Label("", 13, "dim");
         sPluginNote.Margin = new Thickness(0, 2, 0, 0);
         box.Children.Add(sPluginNote);
+        sDisconnectButton = ActionButton("Disconnect Old Integration", () => RunWork(() => Task.Run(() =>
+        {
+            Install.Uninstall();
+            return "Old integration removed. You can reopen Discord.";
+        })));
+        sDisconnectButton.HorizontalAlignment = HorizontalAlignment.Left;
+        sDisconnectButton.Visibility = Visibility.Collapsed;
+        box.Children.Add(sDisconnectButton);
 
         sMessage = Label("", 13, "dim");
         sMessage.Margin = new Thickness(0, 6, 0, 0);
@@ -238,7 +247,7 @@ public partial class MainWindow
 
         // ---- Watch ----
         box = Card();
-        box.Children.Add(Label("Watch a stream", 16, "fg", true));
+        box.Children.Add(Label("Watch A Stream", 16, "fg", true));
         box.Children.Add(Label("Enlarge the video in Discord. Hold " + Binding + " to point and click to ping.", 13, "dim"));
         sLiveRow = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 8, 0, 0) };
         sLiveRow.Children.Add(Label("Live in your voice channel", 13, "dim"));
@@ -280,7 +289,7 @@ public partial class MainWindow
         sInviteUnlockRow.Children.Add(unlockLine);
         box.Children.Add(sInviteUnlockRow);
 
-        var manualTitle = Label("DM or group call", 14, "fg", true);
+        var manualTitle = Label("DM Or Group Call", 14, "fg", true);
         manualTitle.Margin = new Thickness(0, 12, 0, 0);
         box.Children.Add(manualTitle);
         var manualLine = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };

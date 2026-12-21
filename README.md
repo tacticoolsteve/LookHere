@@ -8,7 +8,7 @@ Point at a friend's Discord stream without controlling their mouse. Both people 
 
 Open **Streams** and sign in on both PCs. Join the same Discord voice channel with the LookHere bot present. For DMs or private calls use a lobby code.
 
-**Updates** installs the app and overlay together. On 0.3.x update **Launcher** only. The extra overlay and instructions-only Plugin.zip support older updaters. If you used the managed Vencord integration, quit Discord and choose **Settings > Disconnect** before reopening Discord.
+**Updates** installs the app and overlay together. On 0.3.x update **Launcher** only. The extra overlay and instructions-only Plugin.zip support older updaters. If you used the managed Vencord integration, quit Discord and choose **Disconnect Old Integration** on Streams before reopening Discord.
 
 Change the pointer key, size and names in **Settings**. Use **Reconnect** on Streams if a session stalls.
 

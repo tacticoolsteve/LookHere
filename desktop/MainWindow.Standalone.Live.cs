@@ -28,9 +28,10 @@ public partial class MainWindow
             sLobbyHint.Visibility = Shown(s.LobbyHint.Length > 0);
             sAutoToggle.IsChecked = s.AutoLobby;
             sPluginNote!.Text = s.PluginActive
-                ? "Quit Discord, then open Settings → Disconnect to remove the previous integration and enable automatic matching."
+                ? "Quit Discord, then disconnect the old integration to enable automatic matching."
                 : "";
             sPluginNote.Visibility = Shown(s.PluginActive);
+            sDisconnectButton!.Visibility = Shown(s.PluginActive);
             sMessage!.Text = s.Message ?? "";
             sMessage.Visibility = Shown(!string.IsNullOrEmpty(s.Message));
 
@@ -62,7 +63,7 @@ public partial class MainWindow
             }
             else if (s.PluginActive && s.SelfStreaming)
             {
-                hostStatus = "Disconnect the previous integration in Settings.";
+                hostStatus = "Disconnect the old integration above.";
             }
             else
             {
@@ -148,7 +149,7 @@ public partial class MainWindow
             }
             else if (s.OtherStreams.Count > 0 && s.PluginActive)
             {
-                watchText = "Disconnect the previous integration in Settings.";
+                watchText = "Disconnect the old integration above.";
             }
             else if (s.ViewerError != null)
             {

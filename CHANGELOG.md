@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+- Simplify navigation, version display, update controls and settings.
+- Use the monitor icon for Streams.
+
 ## 0.4.0
 
 - Open directly to Streams and configure pointing in Settings.
