@@ -24,6 +24,12 @@ Existing users can update directly from **Updates** in LookHere. Windows builds 
 - Responsive Streams layout, collapsible area settings and a built-in overlay.
 - Four themes (Dark, Midnight, Rose, Light) and six accent colors (Violet, Pink, Blue, Teal, Amber, Coral).
 
+## Invite the Discord Bot
+
+[**Add LookHere to your Discord server**](https://discord.com/oauth2/authorize?client_id=1584265836531679425&scope=bot&permissions=1024&integration_type=0)
+
+A server manager can invite the bot. It requests View Channels permission so LookHere can match streams in voice channels.
+
 ## Get Started
 
 1. Install LookHere on both computers and open **Streams**.
