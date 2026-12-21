@@ -214,7 +214,7 @@ public partial class MainWindow
         box.Children.Add(sViewers);
 
         sManualCodeRow = new DockPanel { Margin = new Thickness(0, 6, 0, 2), LastChildFill = false };
-        sManualCodeRow.Children.Add(Label("Lobby code    ", 13, "dim"));
+        sManualCodeRow.Children.Add(Label("Lobby Code    ", 13, "dim"));
         sHostCode = Label("", 14, "fg", true);
         sHostCode.FontFamily = new FontFamily("Consolas");
         sHostCode.Margin = new Thickness(0, 0, 12, 0);
@@ -228,7 +228,7 @@ public partial class MainWindow
         box.Children.Add(sManualCodeRow);
 
         sInviteRow = new DockPanel { Margin = new Thickness(0, 2, 0, 2), LastChildFill = false };
-        sInviteRow.Children.Add(Label("Invite code    ", 13, "dim"));
+        sInviteRow.Children.Add(Label("Invite Code    ", 13, "dim"));
         sInviteCode = Label("", 14, "fg", true);
         sInviteCode.FontFamily = new FontFamily("Consolas");
         sInviteCode.Margin = new Thickness(0, 0, 12, 0);
@@ -261,16 +261,16 @@ public partial class MainWindow
         areaTitle.Margin = new Thickness(0, 10, 0, 0);
         box.Children.Add(areaTitle);
         string[] shareModes = ["monitor", "window", "region"];
-        sShareModeCombo = StandaloneCombo(["Whole monitor", "Window", "Custom region"], i => manager.SetPref("shareMode", shareModes[i]));
+        sShareModeCombo = StandaloneCombo(["Whole Monitor", "Window", "Custom Region"], i => manager.SetPref("shareMode", shareModes[i]));
         StandaloneRow(box, "Area", "What your Discord stream shows.", sShareModeCombo);
 
         sShareMonitorCombo = StandaloneCombo(ScreenLabels(), i => manager.SetPref("shareMonitor", JsonValue.Create(i + 1)));
         sShareMonitorRow = StandaloneRow(box, "Monitor", "The display you share.", sShareMonitorCombo);
 
-        var windowPick = ActionRow(box, "Window", "Choose window…", PickShareWindow);
+        var windowPick = ActionRow(box, "Window", "Choose Window…", PickShareWindow);
         sShareWindowRow = windowPick.Row;
         sShareWindowText = windowPick.Detail;
-        var regionPick = ActionRow(box, "Custom region", "Select area", PickShareRegion);
+        var regionPick = ActionRow(box, "Custom Region", "Select Area", PickShareRegion);
         sShareRegionRow = regionPick.Row;
         sShareRegionText = regionPick.Detail;
 
@@ -290,7 +290,7 @@ public partial class MainWindow
         var refresh = SButton("Refresh", manager.RefreshLobby, false, 10, 5);
         DockPanel.SetDock(refresh, Dock.Right);
         sLiveRow.Children.Add(refresh);
-        sLiveRow.Children.Add(Label("Live in your voice channel", 13, "dim"));
+        sLiveRow.Children.Add(Label("Live In Your Voice Channel", 13, "dim"));
         box.Children.Add(sLiveRow);
         sStreamsPanel = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
         box.Children.Add(sStreamsPanel);
@@ -344,14 +344,14 @@ public partial class MainWindow
         box.Children.Add(new Expander { Header = "Watch Area", Content = watchSettings, Foreground = Ink("fg"),
             IsExpanded = snap.WatchMode != "monitor", Margin = new Thickness(0, 12, 0, 0) });
         box = watchSettings;
-        sWatchModeCombo = StandaloneCombo(["Discord focus", "Whole monitor", "Custom region"], i => manager.SetPref("watchMode", i == 0 ? "focus" : i == 1 ? "monitor" : "region"));
+        sWatchModeCombo = StandaloneCombo(["Discord Focus", "Whole Monitor", "Custom Region"], i => manager.SetPref("watchMode", i == 0 ? "focus" : i == 1 ? "monitor" : "region"));
         StandaloneRow(box, "Area", "Where the Discord stream video is shown.", sWatchModeCombo);
         sWatchMonitorCombo = StandaloneCombo(ScreenLabels(), i => manager.SetPref("watchMonitor", JsonValue.Create(i + 1)));
         sWatchMonitorRow = StandaloneRow(box, "Monitor", "The display with the stream.", sWatchMonitorCombo);
-        var watchRegion = ActionRow(box, "Custom region", "Select area", PickWatchRegion);
+        var watchRegion = ActionRow(box, "Custom Region", "Select Area", PickWatchRegion);
         sWatchRegionRow = watchRegion.Row;
         sWatchRegionText = watchRegion.Detail;
-        var watchNote = Label("Choose the display showing Discord. Use Custom region if the video is not detected.", 13, "dim");
+        var watchNote = Label("Choose the display showing Discord. Use Custom Region if the video is not detected.", 13, "dim");
         watchNote.Margin = new Thickness(0, 6, 0, 0);
         box.Children.Add(watchNote);
 
@@ -378,7 +378,7 @@ public partial class MainWindow
         Body.Children.Add(grid);
         Arrange();
         var footer = Card();
-        footer.Children.Add(Label("Hold " + Binding + " To Point  ·  Middle-click To Ping", 13, "dim"));
+        footer.Children.Add(Label(Standalone.InstructionText(savedOptions["holdHotkey"]?.ToString(), savedOptions["drawing"]?.GetValue<bool>() ?? true), 13, "dim"));
         sUpdating = false;
         ApplyStandalone(snap);
     }
@@ -451,7 +451,7 @@ public partial class MainWindow
             var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) };
             text.Children.Add(Label(stream.Handle ?? (stream.Name == "Member" ? "Discord stream · " + userId[^Math.Min(4, userId.Length)..] : stream.Name), 14, "fg", true));
             bool connected = watching && s.ViewerStatus == "watching";
-            text.Children.Add(Label(connected ? "Watching" : selected ? "Selected" : "Sharing now", 13, connected ? "live" : "dim"));
+            text.Children.Add(Label(connected ? "Watching" : selected ? "Selected" : "Sharing Now", 13, connected ? "live" : "dim"));
             var avatar = Avatar(stream.Handle ?? stream.Name, stream.AvatarUrl);
             DockPanel.SetDock(avatar, Dock.Left);
             line.Children.Add(avatar);

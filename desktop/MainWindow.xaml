@@ -163,7 +163,7 @@
    <Ellipse x:Name="Indicator" Height="8" Width="8" Fill="{DynamicResource dim}"/>
    <TextBlock x:Name="Status" Margin="9,0,30,0" VerticalAlignment="Center" Foreground="{DynamicResource dim}" FontSize="13" Text="Connecting"/>
    <Button Background="Transparent" FontFamily="Segoe MDL2 Assets" Content="&#xE921;" ToolTip="Minimize" Click="Minimize"/>
-   <Button Background="Transparent" FontFamily="Segoe MDL2 Assets" Content="&#xE922;" ToolTip="Maximize or restore" Click="Maximize"/>
+   <Button Background="Transparent" FontFamily="Segoe MDL2 Assets" Content="&#xE922;" ToolTip="Maximize Or Restore" Click="Maximize"/>
    <Button Background="Transparent" FontFamily="Segoe MDL2 Assets" Content="&#xE8BB;" ToolTip="Close" Click="Dismiss"/>
   </StackPanel>
   <ScrollViewer Grid.Row="1" Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" x:Name="Scroll">

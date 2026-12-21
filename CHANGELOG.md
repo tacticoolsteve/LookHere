@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0
+
+- Draw temporary cursor trails by holding the middle mouse button while pointing. Strokes use your cursor color and fade over about three seconds.
+- Add **Enable Drawing** to pointer settings, with dynamic hotkey instructions on Streams and Settings.
+- Rework the Updates card: Check For Updates on the left, confirmed version on the right, and Update Now when an update is ready.
+- Apply consistent Title Case to headings, buttons and setting labels.
+
 ## 0.5.4
 
 - Fix duplicate incoming viewers when switching streams or reconnecting.

@@ -21,7 +21,7 @@ public partial class MainWindow : Window
     JsonObject savedOptions;
     Release? latest;
     int page;
-    bool busy, checking, preview, exit, rolledBack;
+    bool busy, checking, confirmedUpdate, preview, exit, rolledBack;
 
     public MainWindow()
     {
@@ -282,7 +282,7 @@ public partial class MainWindow : Window
             Body.BeginAnimation(OpacityProperty, new DoubleAnimation(.35, 1, TimeSpan.FromMilliseconds(150)));
     }
 
-    string Binding => (savedOptions["holdHotkey"]?.ToString() ?? "ShiftLeft").Replace("ShiftLeft", "Left Shift").Replace("ShiftRight", "Right Shift");
+    string Binding => Standalone.DisplayHotkey(savedOptions["holdHotkey"]?.ToString());
 
     void Pointer()
     {
@@ -302,15 +302,23 @@ public partial class MainWindow : Window
             RefreshSave();
         }
 
+        string HoldDetail() => (options["drawing"]?.GetValue<bool>() ?? true)
+            ? "Hold this key over the video. Middle-click to ping or hold to draw."
+            : "Hold this key over the video. Middle-click to ping.";
         string[] keys = ["ShiftLeft", "ShiftRight", "Backquote", "ControlLeft", "AltLeft", "Space", "KeyP", "KeyQ", "KeyX"];
         var hotkey = options["holdHotkey"]?.ToString() ?? "ShiftLeft";
         if (!keys.Contains(hotkey)) keys = [hotkey, .. keys];
-        Row(box, "Hold to point", "Hold this key over the video. Middle-click to ping.",
-            Choice(keys.Select(k => k.Replace("ShiftLeft", "Left Shift").Replace("ShiftRight", "Right Shift")).ToArray(), Array.IndexOf(keys, hotkey), i => Set("holdHotkey", keys[i], "ShiftLeft")));
+        var holdDetail = Row(box, "Hold To Point", HoldDetail(),
+            Choice(keys.Select(k => Standalone.DisplayHotkey(k)).ToArray(), Array.IndexOf(keys, hotkey), i => Set("holdHotkey", keys[i], "ShiftLeft")));
+        Toggle(box, "Enable Drawing", options["drawing"]?.GetValue<bool>() ?? true, b =>
+        {
+            Set("drawing", b, true);
+            holdDetail.Text = HoldDetail();
+        });
         double[] scales = [.75, 1, 1.25, 1.5, 2];
-        Row(box, "Pointer size", "", Choice(["75%", "100%", "125%", "150%", "200%"], Array.IndexOf(scales, options["scale"]?.GetValue<double>() ?? 1), i => Set("scale", scales[i], 1.0)));
-        Toggle(box, "Show viewer names", options["showNames"]?.GetValue<bool>() ?? true, b => Set("showNames", b, true));
-        Toggle(box, "Use dots instead of arrows", options["dot"]?.GetValue<bool>() ?? false, b => Set("dot", b, false));
+        Row(box, "Pointer Size", "", Choice(["75%", "100%", "125%", "150%", "200%"], Array.IndexOf(scales, options["scale"]?.GetValue<double>() ?? 1), i => Set("scale", scales[i], 1.0)));
+        Toggle(box, "Show Viewer Names", options["showNames"]?.GetValue<bool>() ?? true, b => Set("showNames", b, true));
+        Toggle(box, "Use Dots Instead Of Arrows", options["dot"]?.GetValue<bool>() ?? false, b => Set("dot", b, false));
         box.Children.Add(save);
         RefreshSave();
 
@@ -331,10 +339,25 @@ public partial class MainWindow : Window
     void UpdatePage()
     {
         var box = Card();
-        var current = Install.VersionOf("launcher");
-        bool newer = latest != null && Updates.Newer("launcher", latest.Components["launcher"]);
-        Row(box, "LookHere - " + current, "", ActionButton("Check For Updates", () => Check(false), true));
-        if (newer) Row(box, "Update Available", latest!.Version, ActionButton("Update LookHere", Update, true));
+        bool available = latest != null && confirmedUpdate && Updates.Newer("launcher", latest.Components["launcher"]);
+        var card = UpdateCard.For(checking, available, latest?.Version);
+        var line = new Grid { Margin = new Thickness(0, 6, 0, 6) };
+        line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        line.ColumnDefinitions.Add(new ColumnDefinition());
+        Action act = card.CanUpdate ? Update : () => Check(false);
+        var action = ActionButton(card.LeftLabel, act, true);
+        action.IsEnabled = card.CanCheck || card.CanUpdate;
+        action.HorizontalAlignment = HorizontalAlignment.Left;
+        line.Children.Add(action);
+        if (card.RightVersion is string version)
+        {
+            var right = Label(version, 14, "dim", true);
+            right.HorizontalAlignment = HorizontalAlignment.Right;
+            right.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(right, 1);
+            line.Children.Add(right);
+        }
+        box.Children.Add(line);
         Toggle(box, "Automatically Install Updates", Flag("auto"), enabled =>
         {
             Preference("auto", enabled);
@@ -347,12 +370,12 @@ public partial class MainWindow : Window
         Appearance();
         var box = Card();
         Pointer();
-        Toggle(box, "Start LookHere with Windows", Flag("startup"), b => Preference("startup", b));
-        Toggle(box, "Keep LookHere in the system tray when closed", Flag("tray"), b => Preference("tray", b));
+        Toggle(box, "Start LookHere With Windows", Flag("startup"), b => Preference("startup", b));
+        Toggle(box, "Keep LookHere In The System Tray When Closed", Flag("tray"), b => Preference("tray", b));
         box = Card();
         Row(box, "Diagnostics", "Launcher and overlay logs are stored locally.", ActionButton("Open Logs", () => Process.Start(new ProcessStartInfo(Install.Root) { UseShellExecute = true })));
-        Row(box, "Relay connection", Relay.Origin, ActionButton("Retry", () => Health()));
-        box.Children.Add(Label("For an offset pointer, check the shared source and select the video under Streams → Watch area → Custom region.", 14, "dim"));
+        Row(box, "Relay Connection", Relay.Origin, ActionButton("Retry", () => Health()));
+        box.Children.Add(Label("For an offset pointer, check the shared source and select the video under Streams → Watch Area → Custom Region.", 14, "dim"));
     }
 
     void Error(Exception ex)
@@ -400,7 +423,9 @@ public partial class MainWindow : Window
     {
         if (checking || busy) return;
         checking = true;
-        if (!background) Notice.Text = "Checking for updates…";
+        confirmedUpdate = false;
+        if (!background) Notice.Text = "Checking For Updates...";
+        if (page == 2) ShowPage(2);
         try
         {
             try
@@ -416,13 +441,19 @@ public partial class MainWindow : Window
             if (lifetime.IsCancellationRequested) return;
             if (Updates.Newer("launcher", latest.Components["launcher"]))
             {
+                confirmedUpdate = true;
                 if (Flag("auto") && !rolledBack && !busy) Update();
                 else if (!rolledBack || !background) Notice.Text = "LookHere update available. Open Updates to install.";
             }
-            else if (!background) Notice.Text = "LookHere is up to date.";
+            else
+            {
+                confirmedUpdate = false;
+                if (!background) Notice.Text = "LookHere is up to date.";
+            }
         }
         catch (Exception ex)
         {
+            confirmedUpdate = false;
             if (lifetime.IsCancellationRequested) return;
             if (!background || (Flag("auto") && !rolledBack))
                 Notice.Text = "Could not check for updates. Try again in Updates.";

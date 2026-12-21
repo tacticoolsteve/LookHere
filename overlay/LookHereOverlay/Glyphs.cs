@@ -6,6 +6,7 @@ namespace LookHereOverlay;
 internal static class Glyphs
 {
     public const int PingDurationMs = 900;
+    public const int TrailFadeMs = 3000;
 
     private static readonly float[] CursorPath =
     {
@@ -132,6 +133,68 @@ internal static class Glyphs
         {
             var textRect = new RectangleF(labelX + padX, labelY + padY, pillWidth - padX * 2f, pillHeight - padY * 2f);
             graphics.DrawString(name, font, textBrush, textRect, labelFormat);
+        }
+    }
+
+    /// <summary>
+    /// Draws one temporary drawing stroke: connected rounded segments in the viewer's cursor color.
+    /// Every segment fades over TrailFadeMs from its own creation time, so older segments disappear first.
+    /// </summary>
+    public static void DrawTrail(Graphics graphics, IReadOnlyList<TrailPoint> points, Color color, long nowMs, float scale, int width, int height)
+    {
+        if (points.Count == 0) return;
+        float unit = Math.Clamp(scale, 0.6f, 2.6f);
+        float baseWidth = 7f * unit;
+        if (points.Count == 1)
+        {
+            long age = nowMs - points[0].AtMs;
+            if (age < 0 || age >= TrailFadeMs) return;
+            float life = 1f - age / (float)TrailFadeMs;
+            float smooth = life * life * (3f - 2f * life);
+            float radius = Math.Max(1.5f, baseWidth * 0.5f * (0.35f + 0.65f * life));
+            float cx = CaptureArea.Pixel(points[0].X, width);
+            float cy = CaptureArea.Pixel(points[0].Y, height);
+            using var glowBrush = new SolidBrush(Color.FromArgb((int)(52 * smooth), color));
+            graphics.FillEllipse(glowBrush, cx - radius * 1.8f, cy - radius * 1.8f, radius * 3.6f, radius * 3.6f);
+            using var dotBrush = new SolidBrush(Color.FromArgb((int)(235 * smooth), color));
+            graphics.FillEllipse(dotBrush, cx - radius, cy - radius, radius * 2f, radius * 2f);
+            return;
+        }
+        using var glowPen = new Pen(color, 1f)
+        {
+            StartCap = LineCap.Round,
+            EndCap = LineCap.Round,
+            LineJoin = LineJoin.Round
+        };
+        using var corePen = new Pen(color, 1f)
+        {
+            StartCap = LineCap.Round,
+            EndCap = LineCap.Round,
+            LineJoin = LineJoin.Round
+        };
+        for (int i = 1; i < points.Count; i++)
+        {
+            long agePrev = nowMs - points[i - 1].AtMs;
+            long age = nowMs - points[i].AtMs;
+            if (age < 0 || age >= TrailFadeMs) continue;
+            // Use the older endpoint for the fade so a segment is already transparent when that point is pruned.
+            float lifePrev = Math.Clamp(1f - agePrev / (float)TrailFadeMs, 0f, 1f);
+            float life = 1f - age / (float)TrailFadeMs;
+            float fadeLife = Math.Min(lifePrev, life);
+            float smooth = fadeLife * fadeLife * (3f - 2f * fadeLife);
+            if (smooth <= 0.001f) continue;
+            float x1 = CaptureArea.Pixel(points[i - 1].X, width);
+            float y1 = CaptureArea.Pixel(points[i - 1].Y, height);
+            float x2 = CaptureArea.Pixel(points[i].X, width);
+            float y2 = CaptureArea.Pixel(points[i].Y, height);
+            if (Math.Abs(x1 - x2) < 0.01f && Math.Abs(y1 - y2) < 0.01f) continue;
+            float w = Math.Max(1.2f, baseWidth * (0.35f + 0.65f * life));
+            glowPen.Color = Color.FromArgb((int)(50 * smooth), color);
+            glowPen.Width = w * 1.85f + 2f * unit;
+            graphics.DrawLine(glowPen, x1, y1, x2, y2);
+            corePen.Color = Color.FromArgb((int)(240 * smooth), color);
+            corePen.Width = w;
+            graphics.DrawLine(corePen, x1, y1, x2, y2);
         }
     }
 

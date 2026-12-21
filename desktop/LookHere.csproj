@@ -7,7 +7,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>LookHere</AssemblyName>
     <ApplicationIcon>../assets/logo.ico</ApplicationIcon>
-    <Version>0.5.4</Version>
+    <Version>0.6.0</Version>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>

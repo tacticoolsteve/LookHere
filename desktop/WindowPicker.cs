@@ -15,7 +15,7 @@ static class WindowPicker
     {
         using var form = new Form
         {
-            Text = "Choose a window to share",
+            Text = "Choose A Window To Share",
             Width = 540,
             Height = 430,
             StartPosition = FormStartPosition.CenterScreen,
@@ -33,7 +33,7 @@ static class WindowPicker
             Height = 46,
             Padding = new Padding(8)
         };
-        var ok = new Button { Text = "Share this window", DialogResult = DialogResult.OK, AutoSize = true };
+        var ok = new Button { Text = "Share This Window", DialogResult = DialogResult.OK, AutoSize = true };
         var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
         var refresh = new Button { Text = "Refresh", AutoSize = true };
         buttons.Controls.Add(cancel);

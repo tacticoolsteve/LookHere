@@ -17,6 +17,7 @@ internal sealed class StartupPayload
     public bool ShowNames { get; init; } = true;
     public float Scale { get; init; } = 1;
     public bool Dot { get; init; }
+    public bool Drawing { get; init; } = true;
 
     /// <summary>Optional standalone viewer layer. Plugin payloads never include it.</summary>
     public ViewerLayer? Viewer { get; init; }
@@ -81,6 +82,7 @@ internal sealed class StartupPayload
             ShowNames = !root.TryGetProperty("showNames", out var names) || names.GetBoolean(),
             Scale = root.TryGetProperty("scale", out var scale) ? Math.Clamp(scale.GetSingle(), 0.6f, 2f) : 1f,
             Dot = root.TryGetProperty("dot", out var dot) && dot.GetBoolean(),
+            Drawing = !root.TryGetProperty("drawing", out var drawingEl) || drawingEl.ValueKind != JsonValueKind.False,
             Pid = pid,
             WindowTitle = title,
             Viewer = viewer

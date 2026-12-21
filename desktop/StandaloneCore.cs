@@ -162,6 +162,45 @@ internal static class Standalone
         return 0xA0; // Left Shift fallback
     }
 
+    /// <summary>Readable key name for the configured pointing hotkey, used in settings and instructions.</summary>
+    public static string DisplayHotkey(string? code)
+    {
+        if (string.IsNullOrEmpty(code)) return "Left Shift";
+        switch (code)
+        {
+            case "ShiftLeft": return "Left Shift";
+            case "ShiftRight": return "Right Shift";
+            case "ControlLeft": return "Left Ctrl";
+            case "ControlRight": return "Right Ctrl";
+            case "AltLeft": return "Left Alt";
+            case "AltRight": return "Right Alt";
+            case "Backquote": return "`";
+            case "Space": return "Space";
+            case "Tab": return "Tab";
+            case "Enter": return "Enter";
+            case "Minus": return "-";
+            case "Equal": return "=";
+            case "BracketLeft": return "[";
+            case "BracketRight": return "]";
+            case "Backslash": return "\\";
+            case "Semicolon": return ";";
+            case "Quote": return "'";
+            case "Comma": return ",";
+            case "Period": return ".";
+            case "Slash": return "/";
+        }
+        if (code is { Length: 4 } && code.StartsWith("Key", StringComparison.Ordinal)) return code[3..];
+        if (code is { Length: 6 } && code.StartsWith("Digit", StringComparison.Ordinal)) return code[5..];
+        return code;
+    }
+
+    /// <summary>Instruction line under the Streams page. Reflects the hotkey and the drawing setting.</summary>
+    public static string InstructionText(string? hotkeyCode, bool drawing)
+    {
+        return "Hold " + DisplayHotkey(hotkeyCode) + " To Point · "
+            + (drawing ? "Middle Click To Ping Or Hold To Draw" : "Middle Click To Ping");
+    }
+
     public static string NewPkceVerifier() => Base64Url(RandomNumberGenerator.GetBytes(64));
     public static string PkceChallenge(string verifier) => Base64Url(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
     public static string NewOAuthState() => Base64Url(RandomNumberGenerator.GetBytes(16));

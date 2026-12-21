@@ -1,4 +1,4 @@
-# Discord and Render setup for LookHere 0.3.1
+# Discord and Render setup for LookHere 0.6.0
 
 The existing web service runs the HTTP relay, WebSocket relay and one bot Gateway connection in a single Node process. Discord handles all media. LookHere uses voice state events without connecting to audio. No worker, database or new web service is required.
 
@@ -21,7 +21,7 @@ Check active sessions on /health and schedule a quiet window. Deploys disconnect
 | --- | --- |
 | Service | lookhere-relay |
 | Repository | https://github.com/tacticoolsteve/LookHere |
-| Branch | codex/standalone-031 |
+| Branch | codex/standalone-040 |
 | Runtime / plan | Node / Free, one instance |
 | Root Directory | server |
 | Build Command | npm ci && npm run build |
@@ -48,7 +48,7 @@ After approval, use **Manual Deploy → Deploy latest commit** on that branch. C
 
 ## 3. Check status and monitoring
 
-- [Health](https://lookhere-relay.onrender.com/health) should return HTTP 200 with status ok, version 0.3.1, configured true and botReady true. This remains available for manual lobbies during bot outages.
+- [Health](https://lookhere-relay.onrender.com/health) should return HTTP 200 with status ok, version 0.6.0, configured true and botReady true. This remains available for manual lobbies during bot outages.
 - [Readiness](https://lookhere-relay.onrender.com/ready) returns 503 when the configured bot is disconnected. Manual-only deployments return 200 with configured false. Check both flags. Gateway READY can precede initial guild snapshots.
 - [Public Discord configuration](https://lookhere-relay.onrender.com/api/discord/config) should show clientId 1584265836531679425 and both flags true. Confirm the bot is online in the server member list. It remains outside the call.
 - In UptimeRobot add an HTTP(s) GET monitor for https://lookhere-relay.onrender.com/health at a five-minute interval. Optionally monitor https://lookhere-relay.onrender.com/ready separately for bot interruptions. Avoid using /ready as the Render health check because restarting a working manual relay during Discord outages interrupts users.
@@ -56,11 +56,11 @@ After approval, use **Manual Deploy → Deploy latest commit** on that branch. C
 
 ## 4. Test with friends
 
-1. Update the launcher and overlay on both PCs to 0.3.1, then open Standalone. If using Vencord, disable the LookHere plugin for this test. Keep automatic matching enabled.
+1. Update the launcher and overlay on both PCs to 0.6.0, then open Standalone. If using Vencord, disable the LookHere plugin for this test. Keep automatic matching enabled.
 2. Sign in from both machines and enter the same server voice channel. Confirm the account, relay, bot and channel indicators. Have A go live and select the monitor, visible window including its frame, or exact captured region. B opens A's stream in Discord and marks the picture area. Allow a few five-second polls.
 3. Hold Left Shift and click at center and corners. Check the bars ignore input and clicks pass through. Repeat on a second monitor at 125% or 150%, fullscreen, windowed, after resizing and with a different aspect ratio. Reselect a custom video region when the Discord layout moves. Confirm the pointer is absent from the outgoing video.
 4. Start B's stream too. Each user should see one viewer and be able to point at the other's stream. Move B alone to another channel. The old stream must stop accepting input. Move A to B and verify matching resumes. Stop Go Live and leave voice.
-5. Test a DM or group call using **Share with lobby code** and **Watch with code**. Keep the 16-character code private. A separate invite code can restrict pointing. Test the same flow signed out. Manual lobbies and legacy plugin rooms do not verify Discord membership.
+5. Test a DM or group call using **Share With Lobby Code** and **Watch With Code**. Keep the 16-character code private. A separate invite code can restrict pointing. Test the same flow signed out. Manual lobbies and legacy plugin rooms do not verify Discord membership.
 
 ## Troubleshooting
 

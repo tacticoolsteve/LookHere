@@ -28,7 +28,7 @@ public partial class MainWindow
                 : s.SigningIn ? "Waiting for your browser…"
                 : "Not signed in";
             sAccount.Text += "  ·  " + s.RelayStatus + (s.Configured ? s.BotReady ? "  ·  Bot online" : "  ·  Bot offline" : "");
-            sSignButton.Content = s.SignedIn ? "Sign Out" : s.SigningIn ? "Signing in…" : "Sign In";
+            sSignButton.Content = s.SignedIn ? "Sign Out" : s.SigningIn ? "Signing In…" : "Sign In";
             sSignButton.IsEnabled = !s.SigningIn && (s.SignedIn || s.Configured);
             sLobbyText!.Text = s.LobbyText;
             sLobbyHint!.Text = s.LobbyHint;
@@ -82,7 +82,7 @@ public partial class MainWindow
             bool hostEnabled = true;
             if (s.HostActive) hostButton = "Stop Sharing";
             else if (s.CanAutoHost && s.AutoHostPaused) hostButton = "Share Again";
-            else if (s.CanAutoHost && s.HostStatus == "error") hostButton = "Try sharing again";
+            else if (s.CanAutoHost && s.HostStatus == "error") hostButton = "Try Sharing Again";
             else if (s.CanAutoHost) { hostButton = "Starting…"; hostEnabled = false; }
             else hostButton = "Share With Lobby Code";
             sHostButton.Content = hostButton;
@@ -158,7 +158,7 @@ public partial class MainWindow
                     "waiting" => "Connecting to " + name + "… Check that their LookHere sharing is on.",
                     "joining" => (manual ? "Looking for lobby " : "Joining ") + name + "…",
                     "connecting" => (manual ? "Joining lobby " : "Connecting to ") + name + "…",
-                    "watching" => (manual ? "Watching lobby " : "Watching ") + name + (s.CanPoint ? "" : "   ·   view only"),
+                    "watching" => (manual ? "Watching lobby " : "Watching ") + name + (s.CanPoint ? "" : "   ·   View Only"),
                     "reconnecting" => (manual ? "Looking for lobby " : "Reconnecting to ") + name + "…",
                     _ => "Watching " + name
                 };

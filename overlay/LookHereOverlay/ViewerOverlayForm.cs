@@ -21,6 +21,7 @@ internal sealed class ViewerOverlayForm : Form
     private const double PointerInterpolationMs = 25.0;
     private const double MotionEpsilon = 0.0004;
     private const int SendIntervalMs = 38;
+    private const int DrawIntervalMs = 32;
     private const int VkMButton = 0x04;
     private const int RingTailMs = 250;
 
@@ -43,6 +44,7 @@ internal sealed class ViewerOverlayForm : Form
     private readonly Dictionary<string, ViewerInfo> _peers = new(StringComparer.Ordinal);
     private readonly Dictionary<string, PointerState> _pointers = new(StringComparer.Ordinal);
     private readonly List<PingState> _pings = new();
+    private readonly DrawingState _drawing = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly System.Windows.Forms.Timer _animTimer;
     private readonly System.Windows.Forms.Timer _inputTimer;
@@ -66,9 +68,14 @@ internal sealed class ViewerOverlayForm : Form
     private double _cursorTimeoutMs = 2500;
 
     // Local pointing state (the relay never echoes our own pointer back to us).
+    private readonly DrawPress _press = new();
     private bool _shown;
     private bool _suspended;
-    private bool _mouseWasDown;
+    private bool _relayDrawing;
+    private long _drawSeq;
+    private double _lastDrawX = -1;
+    private double _lastDrawY = -1;
+    private string _localStrokeKey = "";
     private bool _ringVisible;
     private bool _hasPending;
     private long _lastSendMs;
@@ -331,6 +338,8 @@ internal sealed class ViewerOverlayForm : Form
         _ringVisible = false;
         _lastSentX = -1;
         _lastSentY = -1;
+        StopLocalDrawing();
+        _drawing.Clear();
         _pointers.Clear();
         _pings.Clear();
         _animTimer.Stop();
@@ -457,12 +466,16 @@ internal sealed class ViewerOverlayForm : Form
                         {
                             _peers.Remove(id);
                             _pointers.Remove(id);
+                            _drawing.RemoveOwner(id);
                             RedrawStatic();
                         }
                     }
                     break;
                 case "p":
                     HandlePointer(root);
+                    break;
+                case "d":
+                    HandleDraw(root);
                     break;
                 case "h":
                     if (root.TryGetProperty("id", out var hideIdEl) && hideIdEl.ValueKind == JsonValueKind.String)
@@ -477,6 +490,8 @@ internal sealed class ViewerOverlayForm : Form
                 case "clear":
                     _pointers.Clear();
                     _pings.Clear();
+                    _drawing.Clear();
+                    StopLocalDrawing();
                     RedrawStatic();
                     break;
                 case "meta":
@@ -490,11 +505,14 @@ internal sealed class ViewerOverlayForm : Form
                     _ringVisible = false;
                     _lastSentX = -1;
                     _lastSentY = -1;
+                    StopLocalDrawing();
                     Draw();
                     break;
                 case "end":
                     _pointers.Clear();
                     _pings.Clear();
+                    _drawing.Clear();
+                    StopLocalDrawing();
                     RequestExit();
                     break;
                 default:
@@ -521,6 +539,8 @@ internal sealed class ViewerOverlayForm : Form
         _peers.Clear();
         _pointers.Clear();
         _pings.Clear();
+        _drawing.Clear();
+        StopLocalDrawing();
 
         if (root.TryGetProperty("self", out var selfEl))
         {
@@ -554,6 +574,8 @@ internal sealed class ViewerOverlayForm : Form
 
         _canPoint = root.TryGetProperty("canPoint", out var canEl) && canEl.ValueKind == JsonValueKind.True;
         _codeRequired = root.TryGetProperty("codeRequired", out var codeEl) && codeEl.ValueKind == JsonValueKind.True;
+        // Older relays do not announce drawing and drop drawing frames, so keep plain pointing there.
+        _relayDrawing = root.TryGetProperty("drawing", out var drawEl) && drawEl.ValueKind == JsonValueKind.True;
         ReadConfig(root);
 
         double? aspect = ReadAspect(root);
@@ -579,6 +601,31 @@ internal sealed class ViewerOverlayForm : Form
             _pointers[id] = pointer;
             if (!_peers.ContainsKey(id)) _peers[id] = new ViewerInfo { Id = id };
         }
+        EnsureAnimation();
+    }
+
+    private void HandleDraw(JsonElement root)
+    {
+        string? id = root.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
+        if (string.IsNullOrEmpty(id) || id == _selfId) return;
+        if (!root.TryGetProperty("s", out var sEl) || sEl.ValueKind != JsonValueKind.Number || !sEl.TryGetInt64(out long strokeId) || strokeId < 0) return;
+        if (!ReadNormalized(root, "x", out double x) || !ReadNormalized(root, "y", out double y)) return;
+        var color = _peers.TryGetValue(id, out var peer) ? peer.Color : ColorUtil.Blurple;
+        if (root.TryGetProperty("c", out var colorEl) && colorEl.ValueKind == JsonValueKind.String)
+            color = ColorUtil.ParseHex(colorEl.GetString());
+        if (peer == null) _peers[id] = new ViewerInfo { Id = id, Color = color };
+        else peer.Color = color;
+        if (_pointers.TryGetValue(id, out var pointer))
+        {
+            pointer.TargetX = x;
+            pointer.TargetY = y;
+        }
+        else
+        {
+            _pointers[id] = new PointerState { X = x, Y = y, TargetX = x, TargetY = y, ViewerLayer = true };
+        }
+        // Even with drawing off locally, the frame still moves the other viewer's pointer.
+        if (_payload.Drawing) _drawing.Add(id + ":" + strokeId, id, color, x, y, _clock.ElapsedMilliseconds);
         EnsureAnimation();
     }
 
@@ -618,6 +665,8 @@ internal sealed class ViewerOverlayForm : Form
         _lastSentY = -1;
         _pointers.Clear();
         _pings.Clear();
+        _drawing.Clear();
+        StopLocalDrawing();
         _animTimer.Stop();
         Draw();
     }
@@ -659,6 +708,26 @@ internal sealed class ViewerOverlayForm : Form
         }
     }
 
+    private void ClearLocalStroke()
+    {
+        _localStrokeKey = "";
+        _lastDrawX = -1;
+        _lastDrawY = -1;
+    }
+
+    private void StopLocalDrawing()
+    {
+        _press.Reset();
+        ClearLocalStroke();
+    }
+
+    private void SendPing(double x, double y, double nx, double ny)
+    {
+        _pingSeq = (_pingSeq + 1) % 1_000_000;
+        if (SendViewer(new Dictionary<string, object?> { ["t"] = "ping", ["x"] = x, ["y"] = y, ["n"] = _pingSeq }))
+            ShowPing(nx, ny, _selfColor);
+    }
+
     private void OnInputTick()
     {
         if (_exitRequested || !IsHandleCreated) return;
@@ -669,13 +738,29 @@ internal sealed class ViewerOverlayForm : Form
         if (!keyDown) _suspended = false;
         bool active = keyDown && inside && _ready && _canPoint && !_suspended && DiscordInForeground(pt);
         bool mouseDown = (GetAsyncKeyState(VkMButton) & 0x8000) != 0;
+        bool drawingEnabled = _payload.Drawing && _relayDrawing;
         long now = Environment.TickCount64;
         bool changed = false;
+        DrawPressResult gesture = _press.Update(drawingEnabled, mouseDown, _shown, active, now);
 
         if (active)
         {
             double x = Math.Round(nx * 10000) / 10000;
             double y = Math.Round(ny * 10000) / 10000;
+            bool pingPending = gesture == DrawPressResult.Ping;
+
+            if (gesture == DrawPressResult.StartStroke)
+            {
+                _drawSeq = (_drawSeq + 1) % 1_000_000_000;
+                _localStrokeKey = "local:" + _drawSeq;
+                _lastDrawX = -1;
+                _lastDrawY = -1;
+            }
+            else if (gesture == DrawPressResult.StopStroke)
+            {
+                ClearLocalStroke();
+            }
+
             bool moved = !_shown || now - _lastSendMs >= _cursorTimeoutMs / 2 || x != _lastSentX || y != _lastSentY;
             if (moved)
             {
@@ -683,7 +768,44 @@ internal sealed class ViewerOverlayForm : Form
                 _pendingY = y;
                 _hasPending = true;
             }
-            if (_hasPending && (!_shown ? now - _lastSendMs >= 0 : now - _lastSendMs >= SendIntervalMs))
+
+            if (_press.Holding)
+            {
+                // One drawing frame per tick also moves the pointer, so it stays inside the relay rate limit.
+                bool first = _lastDrawX < 0;
+                bool drawMoved = first || x != _lastDrawX || y != _lastDrawY;
+                bool due = first || now - _lastSendMs >= DrawIntervalMs;
+                if (drawMoved && due)
+                {
+                    if (SendViewer(new Dictionary<string, object?> { ["t"] = "d", ["s"] = _drawSeq, ["x"] = x, ["y"] = y }))
+                    {
+                        _hasPending = false;
+                        _shown = true;
+                        _lastSentX = x;
+                        _lastSentY = y;
+                        _lastDrawX = x;
+                        _lastDrawY = y;
+                        _lastSendMs = now;
+                        _ringExpiresAt = now + (long)_cursorTimeoutMs + RingTailMs;
+                        _drawing.Add(_localStrokeKey, "local", _selfColor, x, y, _clock.ElapsedMilliseconds);
+                        EnsureAnimation();
+                    }
+                }
+                else if (!drawMoved && now - _lastSendMs >= (long)_cursorTimeoutMs / 2)
+                {
+                    // Keep the pointer alive while the button is held still mid-stroke.
+                    if (SendViewer(new Dictionary<string, object?> { ["t"] = "p", ["x"] = x, ["y"] = y }))
+                    {
+                        _hasPending = false;
+                        _shown = true;
+                        _lastSentX = x;
+                        _lastSentY = y;
+                        _lastSendMs = now;
+                        _ringExpiresAt = now + (long)_cursorTimeoutMs + RingTailMs;
+                    }
+                }
+            }
+            else if (_hasPending && (!_shown ? now - _lastSendMs >= 0 : now - _lastSendMs >= SendIntervalMs))
             {
                 double px = _pendingX, py = _pendingY;
                 if (SendViewer(new Dictionary<string, object?> { ["t"] = "p", ["x"] = px, ["y"] = py }))
@@ -696,6 +818,9 @@ internal sealed class ViewerOverlayForm : Form
                     _ringExpiresAt = now + (long)_cursorTimeoutMs + RingTailMs;
                 }
             }
+
+            if (pingPending && _shown) SendPing(x, y, nx, ny);
+
             if (_shown && now < _ringExpiresAt)
             {
                 if (!_ringVisible || _selfX != nx || _selfY != ny)
@@ -704,12 +829,6 @@ internal sealed class ViewerOverlayForm : Form
                     _selfY = ny;
                     _ringVisible = true;
                     changed = true;
-                }
-                if (mouseDown && !_mouseWasDown)
-                {
-                    _pingSeq = (_pingSeq + 1) % 1_000_000;
-                    if (SendViewer(new Dictionary<string, object?> { ["t"] = "ping", ["x"] = x, ["y"] = y, ["n"] = _pingSeq }))
-                        ShowPing(nx, ny, _selfColor);
                 }
             }
             else if (_ringVisible && now >= _ringExpiresAt)
@@ -729,13 +848,13 @@ internal sealed class ViewerOverlayForm : Form
             _hasPending = false;
             _lastSentX = -1;
             _lastSentY = -1;
+            StopLocalDrawing();
             if (_ringVisible)
             {
                 _ringVisible = false;
                 changed = true;
             }
         }
-        _mouseWasDown = mouseDown;
         if (changed) Draw();
     }
 
@@ -755,16 +874,19 @@ internal sealed class ViewerOverlayForm : Form
     private void RedrawStatic()
     {
         if (_exitRequested) return;
-        bool moving = false;
-        foreach (var pointer in _pointers.Values)
+        bool moving = _drawing.Any || _pings.Count > 0;
+        if (!moving)
         {
-            if (Math.Abs(pointer.TargetX - pointer.X) > MotionEpsilon || Math.Abs(pointer.TargetY - pointer.Y) > MotionEpsilon)
+            foreach (var pointer in _pointers.Values)
             {
-                moving = true;
-                break;
+                if (Math.Abs(pointer.TargetX - pointer.X) > MotionEpsilon || Math.Abs(pointer.TargetY - pointer.Y) > MotionEpsilon)
+                {
+                    moving = true;
+                    break;
+                }
             }
         }
-        if (moving || _pings.Count > 0) EnsureAnimation();
+        if (moving) EnsureAnimation();
         else _animTimer.Stop();
         Draw();
     }
@@ -797,8 +919,9 @@ internal sealed class ViewerOverlayForm : Form
         {
             if (now - _pings[i].StartMs >= Glyphs.PingDurationMs) _pings.RemoveAt(i);
         }
+        if (_drawing.Prune(now)) active = true;
         Draw();
-        if (!active && _pings.Count == 0) _animTimer.Stop();
+        if (!active && _pings.Count == 0 && !_drawing.Any) _animTimer.Stop();
     }
 
     private void EnsureSurface(int width, int height)
@@ -822,7 +945,8 @@ internal sealed class ViewerOverlayForm : Form
     private void Draw()
     {
         if (!IsHandleCreated) return;
-        bool idle = _pointers.Count == 0 && _pings.Count == 0 && !_ringVisible;
+        _drawing.Prune(_clock.ElapsedMilliseconds);
+        bool idle = _pointers.Count == 0 && _pings.Count == 0 && !_ringVisible && !_drawing.Any;
         _surface = new Rectangle(0, 0, 1, 1);
         if (!idle && !_bounds.IsEmpty)
         {
@@ -838,6 +962,7 @@ internal sealed class ViewerOverlayForm : Form
             foreach (var p in _pointers.Values) Include(CaptureArea.Pixel(p.X, _bounds.Width), CaptureArea.Pixel(p.Y, _bounds.Height), _payload.ShowNames ? 250 : 48);
             foreach (var p in _pings) Include(CaptureArea.Pixel(p.X, _bounds.Width), CaptureArea.Pixel(p.Y, _bounds.Height), 48);
             if (_ringVisible) Include(CaptureArea.Pixel(_selfX, _bounds.Width), CaptureArea.Pixel(_selfY, _bounds.Height), 40);
+            _drawing.CollectBounds((x, y) => Include(CaptureArea.Pixel(x, _bounds.Width), CaptureArea.Pixel(y, _bounds.Height), 24));
             int w = Math.Min(area.Width, _bounds.Width), h = Math.Min(area.Height, _bounds.Height);
             _surface = new Rectangle(Math.Clamp(area.X, 0, _bounds.Width - w),
                 Math.Clamp(area.Y, 0, _bounds.Height - h), w, h);
@@ -850,6 +975,7 @@ internal sealed class ViewerOverlayForm : Form
         _canvas.TranslateTransform(-_surface.X, -_surface.Y);
         float scale = ScaleForHeight(_bounds.Height);
         long now = _clock.ElapsedMilliseconds;
+        if (_drawing.Any) _drawing.Draw(_canvas, now, scale, _bounds.Width, _bounds.Height);
         foreach (var ping in _pings)
         {
             long age = now - ping.StartMs;

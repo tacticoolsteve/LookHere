@@ -10,6 +10,18 @@ record Release(string Version, string Notes, Dictionary<string, Component> Compo
         ?? throw new InvalidDataException("Invalid update manifest.");
 }
 
+internal readonly record struct UpdateCardContent(string LeftLabel, string? RightVersion, bool CanCheck, bool CanUpdate);
+
+internal static class UpdateCard
+{
+    public static UpdateCardContent For(bool checking, bool updateAvailable, string? version)
+    {
+        if (checking) return new("Checking For Updates...", null, false, false);
+        if (updateAvailable && !string.IsNullOrWhiteSpace(version)) return new("Update Now", "v" + version, false, true);
+        return new("Check For Updates", null, true, false);
+    }
+}
+
 static class Updates
 {
     internal const string Repo = "tacticoolsteve/LookHere";

@@ -28,6 +28,8 @@ export interface LookHereServerOptions {
     authTimeoutMs?: number;
     heartbeatMs?: number;
     pointerSweepMs?: number;
+    drawFadeMs?: number;
+    drawSweepMs?: number;
     sessionMaxAgeMs?: number;
     maxSessions?: number;
     maxViewersPerSession?: number;
@@ -45,6 +47,7 @@ export interface LookHereServer {
     close(): Promise<void>;
     sessionCount(): number;
     connectionCount(): number;
+    drawingPointCount(): number;
 }
 
 interface TokenBucket {
@@ -85,6 +88,14 @@ interface Viewer {
     lastDenyReason: string;
 }
 
+interface DrawStroke {
+    viewerId: string;
+    sid: number;
+    color: string;
+    points: Array<{ x: number; y: number; at: number; }>;
+    lastAt: number;
+}
+
 interface Session {
     hostOnly: boolean;
     voiceHost?: string;
@@ -105,6 +116,8 @@ interface Session {
     viewersByToken: Map<string, string>;
     pointers: Map<string, { x: number; y: number; lastSeen: number; }>;
     pointerSweepTimer: NodeJS.Timeout | null;
+    strokes: Map<string, DrawStroke>;
+    drawSweepTimer: NodeJS.Timeout | null;
     maxAgeTimer: NodeJS.Timeout | null;
     codeFailures: Map<string, { attempts: number; windowStart: number; }>;
     ended: boolean;
@@ -183,6 +196,8 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         authTimeoutMs: options.authTimeoutMs ?? LIMITS.authTimeoutMs,
         heartbeatMs: options.heartbeatMs ?? 30000,
         pointerSweepMs: options.pointerSweepMs ?? 500,
+        drawFadeMs: options.drawFadeMs ?? LIMITS.drawFadeMs,
+        drawSweepMs: options.drawSweepMs ?? 500,
         sessionMaxAgeMs: options.sessionMaxAgeMs ?? LIMITS.sessionMaxAgeMs,
         maxSessions: options.maxSessions ?? LIMITS.maxSessions,
         maxViewersPerSession: options.maxViewersPerSession ?? LIMITS.maxViewersPerSession,
@@ -320,7 +335,51 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         stopPointerSweep(session);
         for (const viewer of session.viewers.values()) viewer.pointer = null;
         session.pointers.clear();
+        stopDrawSweep(session);
+        session.strokes.clear();
         broadcastPeers(session, JSON.stringify({ t: "clear" }));
+    }
+
+    function stopDrawSweep(session: Session): void {
+        if (session.drawSweepTimer) {
+            clearInterval(session.drawSweepTimer);
+            session.drawSweepTimer = null;
+        }
+    }
+
+    function totalDrawingPoints(session: Session): number {
+        let total = 0;
+        for (const stroke of session.strokes.values()) total += stroke.points.length;
+        return total;
+    }
+
+    function pruneDrawings(session: Session, now: number): void {
+        const cutoff = now - opts.drawFadeMs;
+        for (const [key, stroke] of session.strokes) {
+            let keep = 0;
+            for (const point of stroke.points) {
+                if (point.at > cutoff) stroke.points[keep++] = point;
+            }
+            stroke.points.length = keep;
+            if (keep === 0) session.strokes.delete(key);
+        }
+        if (session.strokes.size === 0) stopDrawSweep(session);
+    }
+
+    function ensureDrawSweep(session: Session): void {
+        if (session.drawSweepTimer) return;
+        session.drawSweepTimer = setInterval(() => {
+            if (session.ended) return;
+            pruneDrawings(session, Date.now());
+        }, Math.max(10, opts.drawSweepMs));
+        session.drawSweepTimer.unref?.();
+    }
+
+    function removeViewerDrawings(session: Session, viewerId: string): void {
+        for (const [key, stroke] of session.strokes) {
+            if (stroke.viewerId === viewerId) session.strokes.delete(key);
+        }
+        if (session.strokes.size === 0) stopDrawSweep(session);
     }
 
     function removeActivePointer(session: Session, viewer: Viewer, notify: boolean): void {
@@ -368,6 +427,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         if (session.ended) return;
         session.ended = true;
         stopPointerSweep(session);
+        stopDrawSweep(session);
         session.hostTimer = clearTimer(session.hostTimer);
         session.maxAgeTimer = clearTimer(session.maxAgeTimer);
         sessions.delete(session.id);
@@ -392,6 +452,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         session.viewers.clear();
         session.viewersByToken.clear();
         session.pointers.clear();
+        session.strokes.clear();
         opts.log(`session ended (${reason})`);
     }
 
@@ -412,6 +473,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         session.viewers.delete(viewerId);
         session.viewersByToken.delete(viewer.tokenHash);
         session.pointers.delete(viewerId);
+        removeViewerDrawings(session, viewerId);
         if (broadcastLeave) {
             broadcastPeers(session, JSON.stringify({ t: "leave", id: viewerId }));
             broadcastPeers(session, JSON.stringify({ t: "count", pointing: session.pointers.size }));
@@ -423,6 +485,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         if (viewer.socket !== ws) return;
         viewer.socket = null;
         removeActivePointer(session, viewer, true);
+        removeViewerDrawings(session, viewer.id);
         // Keep the token available for reconnects, but only show live connections.
         broadcastPeers(session, JSON.stringify({ t: "leave", id: viewer.id }));
         viewer.disconnectTimer = clearTimer(viewer.disconnectTimer);
@@ -498,6 +561,113 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         );
     }
 
+    function handleDraw(session: Session, viewer: Viewer, msg: Record<string, unknown>): void {
+        if (!isNormalizedCoordinate(msg.x) || !isNormalizedCoordinate(msg.y)) return;
+        const strokeId = msg.s;
+        if (typeof strokeId !== "number" || !Number.isInteger(strokeId) || strokeId < 0 || strokeId > LIMITS.maxDrawId) return;
+        const now = Date.now();
+        if (!canViewerPoint(session, viewer)) {
+            removeActivePointer(session, viewer, true);
+            denyViewer(viewer, "not_allowed", now);
+            return;
+        }
+
+        // Only one frame per tick is sent while drawing, so the drawing frame also moves the pointer.
+        const active = viewer.pointer !== null;
+        if (!active && session.pointers.size >= session.config.maxPointers) {
+            denyViewer(viewer, "max_pointers", now);
+            return;
+        }
+
+        pruneDrawings(session, now);
+        const key = viewer.id + ":" + strokeId;
+        let stroke = session.strokes.get(key);
+        if (!stroke) {
+            const drawers = new Set<string>();
+            let ownStrokes = 0;
+            let oldestOwnKey: string | null = null;
+            let oldestOwnAt = Infinity;
+            for (const [candidateKey, candidate] of session.strokes) {
+                drawers.add(candidate.viewerId);
+                if (candidate.viewerId !== viewer.id) continue;
+                ownStrokes++;
+                if (candidate.lastAt < oldestOwnAt) { oldestOwnAt = candidate.lastAt; oldestOwnKey = candidateKey; }
+            }
+            if (!drawers.has(viewer.id) && drawers.size >= LIMITS.maxDrawingViewers) {
+                // Too many simultaneous drawers: keep pointing and pointer movement, store no more strokes.
+                const capX = Math.round(clamp01(msg.x) * 10000) / 10000;
+                const capY = Math.round(clamp01(msg.y) * 10000) / 10000;
+                const capEntry = { x: capX, y: capY, lastSeen: now };
+                viewer.pointer = capEntry;
+                session.pointers.set(viewer.id, capEntry);
+                ensurePointerSweep(session);
+                if (!active) {
+                    broadcastPeers(session, JSON.stringify({ t: "count", pointing: session.pointers.size }));
+                }
+                broadcastPeers(
+                    session,
+                    JSON.stringify({ t: "p", id: viewer.id, x: capX, y: capY }),
+                    viewer.socket ?? undefined,
+                    true, true
+                );
+                return;
+            }
+            if (ownStrokes >= LIMITS.maxStrokesPerViewer && oldestOwnKey) session.strokes.delete(oldestOwnKey);
+            if (session.strokes.size >= LIMITS.maxDrawStrokes) {
+                let oldestKey: string | null = null;
+                let oldestAt = Infinity;
+                for (const [candidateKey, candidate] of session.strokes) {
+                    if (candidate.lastAt < oldestAt) { oldestAt = candidate.lastAt; oldestKey = candidateKey; }
+                }
+                if (oldestKey) session.strokes.delete(oldestKey);
+            }
+            stroke = { viewerId: viewer.id, sid: strokeId, color: viewer.color, points: [], lastAt: now };
+            session.strokes.set(key, stroke);
+        }
+
+        const x = Math.round(clamp01(msg.x) * 10000) / 10000;
+        const y = Math.round(clamp01(msg.y) * 10000) / 10000;
+        const last = stroke.points[stroke.points.length - 1];
+        const duplicate = last !== undefined && last.x === x && last.y === y;
+        let accepted = false;
+        if (!duplicate) {
+            // Sliding point window: drop the oldest point of a long stroke, and the oldest other stroke if the session is full.
+            if (stroke.points.length >= LIMITS.maxDrawPointsPerStroke) stroke.points.shift();
+            if (totalDrawingPoints(session) >= LIMITS.maxDrawPoints) {
+                let oldestKey: string | null = null;
+                let oldestAt = Infinity;
+                for (const [candidateKey, candidate] of session.strokes) {
+                    if (candidateKey === key || candidate.points.length === 0) continue;
+                    if (candidate.lastAt < oldestAt) { oldestAt = candidate.lastAt; oldestKey = candidateKey; }
+                }
+                if (oldestKey) session.strokes.delete(oldestKey);
+            }
+            if (totalDrawingPoints(session) < LIMITS.maxDrawPoints) {
+                stroke.points.push({ x, y, at: now });
+                accepted = true;
+            }
+        }
+        stroke.lastAt = now;
+        if (accepted) ensureDrawSweep(session);
+        else if (stroke.points.length === 0) session.strokes.delete(key);
+
+        const entry = { x, y, lastSeen: now };
+        viewer.pointer = entry;
+        session.pointers.set(viewer.id, entry);
+        ensurePointerSweep(session);
+        if (!active) {
+            broadcastPeers(session, JSON.stringify({ t: "count", pointing: session.pointers.size }));
+        }
+        if (accepted) {
+            broadcastPeers(
+                session,
+                JSON.stringify({ t: "d", id: viewer.id, s: strokeId, x, y, c: viewer.color }),
+                viewer.socket ?? undefined,
+                true, true
+            );
+        }
+    }
+
     function handleHostMessage(session: Session, msg: Record<string, unknown>): void {
         switch (msg.t) {
             case "config": {
@@ -546,6 +716,9 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         switch (msg.t) {
             case "p":
                 handlePointer(session, viewer, msg);
+                return;
+            case "d":
+                handleDraw(session, viewer, msg);
                 return;
             case "h":
                 removeActivePointer(session, viewer, true);
@@ -668,6 +841,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             config: session.config,
             canPoint: canViewerPoint(session, viewer),
             codeRequired: session.config.access === "code" && !viewer.codeVerified,
+            drawing: true,
             self: viewerPayload(viewer),
             viewers: others,
             pointers: session.hostOnly ? [] : pointersPayload(session),
@@ -964,6 +1138,8 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             viewersByToken: new Map(),
             pointers: new Map(),
             pointerSweepTimer: null,
+            strokes: new Map(),
+            drawSweepTimer: null,
             maxAgeTimer: null,
             codeFailures: new Map(),
             ended: false,
@@ -1363,6 +1539,11 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             });
         },
         sessionCount: () => sessions.size,
-        connectionCount: () => connectionCount
+        connectionCount: () => connectionCount,
+        drawingPointCount: () => {
+            let total = 0;
+            for (const session of sessions.values()) total += totalDrawingPoints(session);
+            return total;
+        }
     };
 }

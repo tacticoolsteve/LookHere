@@ -8,32 +8,32 @@ import { createLookHereServer } from "../server/dist/src/server.js";
 const server = createLookHereServer();
 const base = "http://127.0.0.1:" + await server.listen(0);
 const discoveryKey = randomBytes(16).toString("hex");
-async function post(path) {
+async function post(path, name = "Benchmark") {
     return (await fetch(base + "/api/sessions" + path, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ discoveryKey, name: "Benchmark" })
+        body: JSON.stringify({ discoveryKey, name })
     })).json();
 }
 const session = await post("");
 async function connect(role, token) {
     const ws = new WebSocket(session.wsUrl);
     await once(ws, "open");
-    ws.send(JSON.stringify({ t:"auth", role, token, sessionId: session.sessionId }));
+    ws.send(JSON.stringify({ t: "auth", role, token, sessionId: session.sessionId }));
     await once(ws, "message");
     return ws;
 }
 const host = await connect("host", session.hostToken);
 const viewer = await connect("viewer", (await post("/join")).viewerToken);
-const child = spawn(process.argv[2], [], { windowsHide:true, stdio:["pipe","ignore","inherit"] });
-child.stdin.write(JSON.stringify(session)+"\n");
+const child = spawn(process.argv[2], [], { windowsHide: true, stdio: ["pipe", "ignore", "inherit"] });
+child.stdin.write(JSON.stringify({ ...session, drawing: true }) + "\n");
 function stats() {
-    const output = execFileSync("powershell.exe", ["-NoProfile","-Command",
-        "$p=Get-Process -Id " + child.pid + "; @($p.TotalProcessorTime.TotalMilliseconds,$p.WorkingSet64) | ConvertTo-Json"], {windowsHide:true});
+    const output = execFileSync("powershell.exe", ["-NoProfile", "-Command",
+        "$p=Get-Process -Id " + child.pid + "; @($p.TotalProcessorTime.TotalMilliseconds,$p.WorkingSet64) | ConvertTo-Json"], { windowsHide: true });
     const [cpu, ram] = JSON.parse(output);
-    return {cpu, ram, at:performance.now()};
+    return { cpu, ram, at: performance.now() };
 }
-function report(from,to) {
-    return {corePercent: 100*(to.cpu-from.cpu)/(to.at-from.at), workingMiB:to.ram/1048576};
+function report(from, to) {
+    return { corePercent: +(100 * (to.cpu - from.cpu) / (to.at - from.at)).toFixed(2), workingMiB: +(to.ram / 1048576).toFixed(2) };
 }
 try {
     await delay(1500);
@@ -46,21 +46,51 @@ try {
     host.onmessage = e => {
         const msg = JSON.parse(e.data);
         if (msg.t === "p") {
-            latency.push(performance.now()-sent.get(msg.x));
+            latency.push(performance.now() - sent.get(msg.x));
             bytes += Buffer.byteLength(e.data);
         }
     };
-    for (let i=0;i<125;i++) {
-        const x=(i+1)/250;
-        sent.set(x,performance.now());
-        viewer.send(JSON.stringify({t:"p",x,y:0.46}));
+    for (let i = 0; i < 125; i++) {
+        const x = (i + 1) / 250;
+        sent.set(x, performance.now());
+        viewer.send(JSON.stringify({ t: "p", x, y: 0.46 }));
         await delay(38);
     }
     const active = stats();
     viewer.send('{"t":"h"}');
-    latency.sort((a,b)=>a-b);
-    console.log({idle:report(start,idle), active:report(idle,active), frames:latency.length,
-        receivedJsonBytes:bytes, relayMedianMs:latency[62], relayP95Ms:latency[118]});
+    await delay(200);
+    let drawFrames = 0, drawBytes = 0;
+    host.onmessage = e => {
+        const msg = JSON.parse(e.data);
+        if (msg.t === "d") {
+            drawFrames++;
+            drawBytes += Buffer.byteLength(e.data);
+        }
+    };
+    const drawStart = stats();
+    const frames = 75;
+    for (let i = 0; i < frames; i++) {
+        const t = i / (frames - 1);
+        const x = Math.round((0.15 + 0.7 * t) * 10000) / 10000;
+        const y = Math.round((0.46 + 0.12 * Math.sin(t * Math.PI * 2)) * 10000) / 10000;
+        viewer.send(JSON.stringify({ t: "d", s: 1, x, y }));
+        await delay(32);
+    }
+    const drawActive = stats();
+    await delay(1200);
+    const drawEnd = stats();
+    latency.sort((a, b) => a - b);
+    console.log(JSON.stringify({
+        idle: report(start, idle),
+        active: report(idle, active),
+        drawing: report(drawStart, drawActive),
+        drawingFade: report(drawActive, drawEnd),
+        pointer: {
+            frames: latency.length, receivedJsonBytes: bytes,
+            relayMedianMs: +(latency[62] ?? 0).toFixed(3), relayP95Ms: +(latency[118] ?? 0).toFixed(3)
+        },
+        draw: { frames: drawFrames, receivedJsonBytes: drawBytes }
+    }, null, 2));
 } finally {
     child.stdin.end();
     host.close();

@@ -1,5 +1,5 @@
 export const PROTOCOL_VERSION = 1;
-export const SERVICE_VERSION = "0.5.4";
+export const SERVICE_VERSION = "0.6.0";
 
 export const ACCESS_MODES = ["open", "code", "locked"] as const;
 export type AccessMode = typeof ACCESS_MODES[number];
@@ -26,6 +26,13 @@ export const LIMITS = {
     maxSessions: 500,
     maxConnectionsPerIp: 24,
     maxPointersCap: 16,
+    drawFadeMs: 3000,
+    maxDrawingViewers: 8,
+    maxStrokesPerViewer: 16,
+    maxDrawStrokes: 128,
+    maxDrawPointsPerStroke: 160,
+    maxDrawPoints: 2048,
+    maxDrawId: 2147483647,
     minCursorTimeoutMs: 1000,
     maxCursorTimeoutMs: 10000,
     bodyBytes: 4096,

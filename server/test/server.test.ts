@@ -159,7 +159,7 @@ test("health and service endpoints are UptimeRobot compatible", async t => {
     const body = await health.json();
     assert.equal(body.status, "ok");
     assert.equal(body.service, "lookhere-relay");
-    assert.equal(body.version, "0.5.4");
+    assert.equal(body.version, "0.6.0");
     assert.equal(body.sessions, 0);
     assert.equal(body.connections, 0);
 
@@ -697,6 +697,145 @@ test("shares host stream aspect metadata with viewers, overlays and late joiners
     await late.expectNo("meta");
 });
 
+test("relays temporary drawing, clears it and validates drawing permissions", async t => {
+    const { relay, base, wsUrl } = await startRelay(t, { drawFadeMs: 700, drawSweepMs: 20 });
+    const key = discoveryKey();
+    const created = (await post(base, "/api/sessions", { discoveryKey: key, config: { maxPointers: 2, cursorTimeoutMs: 1500 } })).json;
+    const host = await Client.authed(wsUrl, { role: "host", sessionId: created.sessionId, token: created.hostToken });
+    const overlay = await Client.authed(wsUrl, { role: "overlay", sessionId: created.sessionId, token: created.overlayToken });
+    const other = (await post(base, "/api/sessions", { discoveryKey: discoveryKey() })).json;
+    const otherHost = await Client.authed(wsUrl, { role: "host", sessionId: other.sessionId, token: other.hostToken });
+
+    const joinA = (await post(base, "/api/sessions/join", { discoveryKey: key, name: "Alice" })).json;
+    const joinB = (await post(base, "/api/sessions/join", { discoveryKey: key, name: "Bob" })).json;
+    const a = await Client.authed(wsUrl, { role: "viewer", sessionId: joinA.sessionId, token: joinA.viewerToken, cursorColor: "#25D9BE" });
+    const b = await Client.authed(wsUrl, { role: "viewer", sessionId: joinB.sessionId, token: joinB.viewerToken, cursorColor: "#FF63B4" });
+    const aId = a.ready.self.id;
+    const bId = b.ready.self.id;
+
+    // Drawing reaches the streamer host, the host overlay and other viewers, but not the sender.
+    a.send({ t: "d", s: 7, x: 0.123456, y: 0.5 });
+    assert.deepEqual(await host.waitFor("d"), { t: "d", id: aId, s: 7, x: 0.1235, y: 0.5, c: "#25D9BE" });
+    assert.equal((await overlay.waitFor("d")).c, "#25D9BE");
+    assert.equal((await b.waitFor("d")).id, aId);
+    assert.equal(relay.drawingPointCount(), 1);
+    await a.expectNo("d");
+    await otherHost.expectNo("d");
+    assert.equal((await host.waitFor("count")).pointing, 1);
+
+    // Drawing frames also move the viewer's pointer, so a late viewer sees the pointer snapshot.
+    const lateJoin = (await post(base, "/api/sessions/join", { discoveryKey: key, name: "Carol" })).json;
+    const carol = await Client.authed(wsUrl, { role: "viewer", sessionId: lateJoin.sessionId, token: lateJoin.viewerToken });
+    assert.equal(carol.ready.pointers.some((p: { id: string; }) => p.id === aId), true);
+
+    // Duplicate consecutive points do not create duplicate frames.
+    a.send({ t: "d", s: 7, x: 0.1235, y: 0.5 });
+    await host.expectNo("d");
+    a.send({ t: "d", s: 7, x: 0.25, y: 0.5 });
+    assert.equal((await host.waitFor("d")).x, 0.25);
+    await b.waitFor(m => m.t === "d" && m.x === 0.25);
+    assert.equal(relay.drawingPointCount(), 2);
+
+    // Invalid frames are ignored and hosts or overlays cannot draw.
+    a.send({ t: "d", s: -1, x: 0.3, y: 0.3 });
+    a.send({ t: "d", s: 7.5, x: 0.3, y: 0.3 });
+    a.send({ t: "d", s: 8, x: 1.4, y: 0.3 });
+    a.send({ t: "d", s: "9", x: 0.3, y: 0.3 });
+    overlay.send({ t: "d", s: 1, x: 0.3, y: 0.3 });
+    host.send({ t: "d", s: 1, x: 0.3, y: 0.3 });
+    await host.expectNo("d");
+
+    // A second viewer draws at the same time with an independent stroke and color.
+    b.send({ t: "d", s: 0, x: 0.7, y: 0.7 });
+    assert.equal((await host.waitFor(m => m.t === "d" && m.id === bId)).c, "#FF63B4");
+    assert.equal((await overlay.waitFor(m => m.t === "d" && m.id === bId)).s, 0);
+    assert.equal((await a.waitFor(m => m.t === "d" && m.id === bId)).s, 0);
+
+    // Expired drawing data is removed automatically on the relay.
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    assert.equal(relay.drawingPointCount(), 0);
+
+    // Clear Pointers removes drawing data and tells every client to clear.
+    a.send({ t: "d", s: 9, x: 0.4, y: 0.4 });
+    await host.waitFor(m => m.t === "d" && m.s === 9);
+    host.send({ t: "clear" });
+    assert.equal((await host.waitFor("clear")).t, "clear");
+    assert.equal((await overlay.waitFor("clear")).t, "clear");
+    assert.equal((await a.waitFor("clear")).t, "clear");
+    assert.equal((await b.waitFor("clear")).t, "clear");
+    assert.equal(relay.drawingPointCount(), 0);
+
+    // Read-only viewers cannot draw while access is locked.
+    host.send({ t: "config", access: "locked" });
+    await a.waitFor(m => m.t === "state" && m.access === "locked");
+    a.send({ t: "d", s: 10, x: 0.5, y: 0.5 });
+    assert.equal((await a.waitFor("deny")).reason, "not_allowed");
+    await host.expectNo(m => m.t === "d");
+
+    // Drawing uses the existing pointer slot limit.
+    host.send({ t: "config", access: "open", maxPointers: 1 });
+    await b.waitFor(m => m.t === "state" && m.access === "open" && m.maxPointers === 1);
+    b.send({ t: "d", s: 1, x: 0.6, y: 0.6 });
+    await host.waitFor(m => m.t === "d" && m.id === bId && m.s === 1);
+    a.send({ t: "d", s: 11, x: 0.2, y: 0.2 });
+    assert.equal((await a.waitFor("deny")).reason, "max_pointers");
+    await host.expectNo(m => m.t === "d" && m.id === aId);
+
+    // Disconnect cleanup removes the viewer's drawing data.
+    b.terminate();
+    assert.equal((await host.waitFor(m => m.t === "leave" && m.id === bId)).id, bId);
+    assert.equal(relay.drawingPointCount(), 0);
+
+    host.close();
+    overlay.close();
+    a.close();
+    carol.close();
+    otherHost.close();
+});
+
+test("host-only sessions keep drawing private to the host and overlay", async t => {
+    const { base, wsUrl } = await startRelay(t);
+    const key = discoveryKey();
+    const created = (await post(base, "/api/sessions", { discoveryKey: key, hostOnly: true })).json;
+    const host = await Client.authed(wsUrl, { role: "host", sessionId: created.sessionId, token: created.hostToken });
+    const overlay = await Client.authed(wsUrl, { role: "overlay", sessionId: created.sessionId, token: created.overlayToken });
+    const joinA = (await post(base, "/api/sessions/join", { discoveryKey: key, name: "A" })).json;
+    const joinB = (await post(base, "/api/sessions/join", { discoveryKey: key, name: "B" })).json;
+    const a = await Client.authed(wsUrl, { role: "viewer", sessionId: created.sessionId, token: joinA.viewerToken });
+    const b = await Client.authed(wsUrl, { role: "viewer", sessionId: created.sessionId, token: joinB.viewerToken });
+    a.send({ t: "d", s: 1, x: 0.25, y: 0.25 });
+    assert.equal((await host.waitFor("d")).id, a.ready.self.id);
+    assert.equal((await overlay.waitFor("d")).id, a.ready.self.id);
+    await b.expectNo("d");
+    await a.expectNo("d");
+    host.close();
+    overlay.close();
+    a.close();
+    b.close();
+});
+
+test("sustained drawing rates stay under the flood limit", async t => {
+    const { base, wsUrl } = await startRelay(t);
+    const key = discoveryKey();
+    const created = (await post(base, "/api/sessions", { discoveryKey: key })).json;
+    const host = await Client.authed(wsUrl, { role: "host", sessionId: created.sessionId, token: created.hostToken });
+    const join = (await post(base, "/api/sessions/join", { discoveryKey: key, name: "Drawer" })).json;
+    const viewer = await Client.authed(wsUrl, { role: "viewer", sessionId: join.sessionId, token: join.viewerToken });
+    for (let i = 0; i < 96; i++) {
+        viewer.send({ t: "d", s: 1, x: Math.min(1, i / 95), y: 0.5 });
+        await new Promise(resolve => setTimeout(resolve, 33));
+    }
+    let frames = 0;
+    while (frames < 96) {
+        const frame = await host.waitFor("d");
+        assert.equal(frame.id, viewer.ready.self.id);
+        frames++;
+    }
+    assert.equal(viewer.closeInfo, null);
+    host.close();
+    viewer.close();
+});
+
 test("Discord endpoints stay off and safe without configuration", async t => {
     const { base } = await startRelay(t);
     const config = await (await fetch(`${base}/api/discord/config`)).json();
@@ -706,7 +845,7 @@ test("Discord endpoints stay off and safe without configuration", async t => {
     assert.deepEqual(lobby.json, { configured: false, botReady: false, lobby: null });
     const root = await (await fetch(`${base}/`)).json();
     assert.equal(root.discord, false);
-    assert.equal(root.version, "0.5.4");
+    assert.equal(root.version, "0.6.0");
 });
 
 test("Discord lobby matches users with a verified OAuth token", async t => {

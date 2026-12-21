@@ -1,5 +1,43 @@
 # LookHere validation
 
+## 0.6.0 on Windows x64
+
+### Automated checks run
+
+- `npm --prefix server test`: 24 relay tests pass. New tests cover drawing relay to host, overlay, other viewers and the local echo, rejection of duplicate points, closed and host-only routing, Clear Pointers, permission denial, invite-code protected access, pointer upload limits, disconnect cleanup, automatic expiry of points after the fade window, and sustained drawing rates under the flood limit.
+- `npm run test:windows`: passes, including new assertions for the default-on drawing payload, `DisplayHotkey`, `InstructionText` (enabled and disabled), all Update card states (idle, checking, confirmed update, no update), `DrawingState` fade, expiry, per-viewer removal, Clear, point and memory bounds, and the `DrawPress` tap-versus-hold state machine (short tap pings, hold starts one stroke, release stops without a ping, disabled drawing pings on press, hotkey loss stops drawing). Existing overlay, frame, geometry, DPAPI, lobby and payload tests pass.
+- `npm run test:standalone`: passes. Two real Debug overlay processes and the launcher state machine ran on loopback with three simulated clients sharing and watching across channel switches and a relay restart.
+- `scripts/package.ps1 -TestSetup`: built overlay, launcher publish, bundle, manifest (0.6.0), portable ZIP, installer and checksums; the isolated Inno Setup fixture passed setup and installed file digest checks.
+- `dotnet build desktop/LookHere.csproj -c Release` and `dotnet build overlay/LookHereOverlay/LookHereOverlay.csproj -c Release`: 0 warnings.
+
+### Local benchmark against 0.5.4
+
+One Windows PC, loopback relay, one host socket, one viewer socket and one native overlay. The script samples process CPU time and working set with PowerShell. CPU is a percentage of **one core**. Idle lasts about three seconds. Pointer movement is 125 positions at 38 ms intervals. Drawing is 75 stroke frames at 32 ms intervals, followed by a 1.2 s fade window. Three alternating runs of each version were made; the table shows medians. CPU readings varied widely between runs (0.6.0 drawing CPU was 11.52%, 12.41% and 42.84%), so these are indicative only.
+
+| Metric | 0.5.4 median | 0.6.0 median |
+| --- | ---: | ---: |
+| Idle CPU | 0% sampled | 0% sampled |
+| Moving pointer CPU | 9.29% | 4.90% |
+| Drawing CPU | 0.45% (drawing ignored) | 12.41% |
+| Fade tail CPU | 0% | 19.95% |
+| Idle working set | 53.41 MiB | 53.50 MiB |
+| Moving pointer working set | 66.80 MiB | 66.82 MiB |
+| Drawing working set | 59.36 MiB | 69.66 MiB |
+| Pointer JSON received at host | 5,345 bytes | 5,345 bytes |
+| Drawing JSON received at host | 4,915 bytes (old overlay ignores it) | 4,915 bytes |
+| Local relay median | 0.334 ms | 0.309 ms |
+| Local relay p95 | 0.549 ms | 0.505 ms |
+
+Relay traffic for pointers and pings is unchanged. Drawing reuses the pointer frame, so a stroke sends at most one message per input tick and stays inside the existing socket rate limit. Idle CPU and memory are unchanged. Active drawing adds animation CPU and a few MiB of working set while strokes fade. Pointer-CPU differences between runs are within normal noise. Viewers connected to a relay older than 0.6.0 keep plain pointing because the relay does not announce drawing; a receiver with Enable Drawing off still sees other viewers' pointers move during strokes.
+
+### Not verified here
+
+1. **Live drawing on a real Discord stream.** Headless automated tests cover relay routing, bounds and state cleanup; no interactive two-PC session was run. Check stroke alignment, cursor color match, fade order, simultaneous viewers, rapid stream switching, disconnect cleanup and tap-versus-hold on real streams.
+2. **Live Discord sign-in, bot and automatic discovery.** Simulated OAuth, Gateway and directory responses pass. A real browser consent, production bot token and two real Discord clients were not available here.
+3. **Production relay deployment.** The public relay at https://lookhere-relay.onrender.com/health reports 0.5.4 until Render deploys the 0.6.0 branch. Drawing needs relay 0.6.0; older relays ignore the drawing message, so pointing and pinging keep working.
+4. **Update card in a running window.** All states are unit-tested. A live update check from a newer GitHub release was not run because 0.6.0 is the release being published.
+5. **Installer from a live install.** The normal installer was built with its launcher mutex; only the isolated fixture was executed here.
+
 ## 0.3.1 on Windows x64
 
 - npm test passed 21 relay and 24 plugin tests plus the stream menu fixture. OAuth responses and Discord Gateway events were simulated, including a missing heartbeat ACK, session resume and replay. Membership tests cover role isolation, replay, wrong channels, revocation and bot downtime.

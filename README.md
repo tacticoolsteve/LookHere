@@ -16,7 +16,7 @@ Existing users can update directly from **Updates** in LookHere. Windows builds 
 
 ## Features
 
-- Point and ping on Discord streams without controlling a friend's mouse.
+- Point, ping and draw temporary cursor trails on Discord streams without controlling a friend's mouse.
 - Share and watch simultaneously, with independent session statuses.
 - Automatic stream matching in supported Discord voice channels.
 - Lobby codes for DMs, group calls and servers without the LookHere bot.
@@ -36,9 +36,9 @@ A server manager can invite the bot. It requests View Channels permission so Loo
 2. Sign in with Discord, join the same supported voice channel and enable **Automatically Find Streams In Voice Channel**.
 3. Start sharing in Discord, then set your **Share Area** to match the monitor, window or region being streamed.
 4. In **Whole Monitor**, select the monitor showing Discord and click **Watch** beside each friend you want to help. Enlarge a selected video to switch targets. Use **Remove** for one friend or **Stop All** for everyone.
-5. Hold **Left Shift** to point and **middle-click** to ping. A ripple appears at your cursor when you send a ping. Release Shift to hide your pointer.
+5. Hold **Left Shift** to point and **middle-click** to ping. Hold the **middle mouse button** while pointing to draw. Trails use your cursor color and fade after about three seconds. Release Shift to hide your pointer.
 
-In **Settings**, you can change the pointing hotkey, pointer size and name visibility. If a session stalls, use **Reconnect** in Streams.
+In **Settings**, you can change the pointing hotkey, pointer size, name visibility and **Enable Drawing**. If a session stalls, use **Reconnect** in Streams.
 
 ### DM Or Group Call
 
@@ -69,7 +69,7 @@ If upgrading from a managed Vencord integration, quit Discord and select **Disco
 Use Windows x64, Git, Node.js 24+, the .NET 10 SDK and Inno Setup 6.
 
 ```powershell
-git clone --branch v0.5.0 https://github.com/tacticoolsteve/LookHere.git
+git clone --branch v0.6.0 https://github.com/tacticoolsteve/LookHere.git
 Set-Location LookHere
 npm ci
 npm --prefix server ci
@@ -83,4 +83,4 @@ Build artifacts and checksums are written to `release/assets`.
 
 The official relay is hosted at [lookhere-relay.onrender.com](https://lookhere-relay.onrender.com/health). To self-host automatic matching, configure `DISCORD_CLIENT_ID` and `DISCORD_BOT_TOKEN` on the relay, register `http://127.0.0.1:47800/callback` as the Discord application redirect URI, and invite the bot to the server with access to its voice channels.
 
-[Changelog](https://github.com/tacticoolsteve/LookHere/blob/v0.5.0/CHANGELOG.md) · [License](LICENSE)
+[Changelog](https://github.com/tacticoolsteve/LookHere/blob/v0.6.0/CHANGELOG.md) · [License](LICENSE)

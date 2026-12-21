@@ -8,12 +8,12 @@ import { LookHereSettingsAbout } from "./ui/SettingsAbout";
 
 function HoldHotkeySetting(props: PluginSettingComponentProps) {
     const { holdHotkey } = settings.use(["holdHotkey"]);
-    return <HotkeyRecorder {...props} label="Hold to point" value={holdHotkey} />;
+    return <HotkeyRecorder {...props} label="Hold To Point" value={holdHotkey} />;
 }
 
 function AltHotkeySetting(props: PluginSettingComponentProps) {
     const { altHotkey } = settings.use(["altHotkey"]);
-    return <HotkeyRecorder {...props} label="Alternate hold to point" value={altHotkey} />;
+    return <HotkeyRecorder {...props} label="Alternate Hold To Point" value={altHotkey} />;
 }
 
 export const settings = definePluginSettings({

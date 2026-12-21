@@ -92,6 +92,7 @@ internal sealed partial class StandaloneManager
         double scale = Math.Clamp(OptionDouble(options, "scale", 1), 0.6, 2);
         bool dot = OptionBool(options, "dot", false);
         bool showNames = OptionBool(options, "showNames", true);
+        bool drawing = OptionBool(options, "drawing", true);
         string hotkey = options["holdHotkey"]?.ToString() ?? "ShiftLeft";
 
         var root = new JsonObject
@@ -137,6 +138,7 @@ internal sealed partial class StandaloneManager
         root["scale"] = Math.Round(scale, 2);
         root["dot"] = dot;
         root["showNames"] = showNames;
+        root["drawing"] = drawing;
         return root.ToJsonString();
     }
 

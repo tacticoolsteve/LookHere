@@ -54,7 +54,7 @@ static class Test
         var release = Release.Parse(File.ReadAllBytes("release/assets/manifest.json"));
         var appBytes = File.ReadAllBytes("release/bundle/LookHere.exe");
         Updates.Verify(appBytes, release.Components["launcher"].Sha256);
-        Assert(Updates.Names.Count == 1 && release.Version == "0.5.4"
+        Assert(Updates.Names.Count == 1 && release.Version == "0.6.0"
             && Directory.GetFiles("release/bundle").Length == 1, "one app, no plugin or separate overlay");
         appBytes[0] ^= 1;
         try { Updates.Verify(appBytes, release.Components["launcher"].Sha256); throw new Exception("Bad hash accepted"); }
@@ -62,11 +62,13 @@ static class Test
         Directory.CreateDirectory(Path.GetDirectoryName(Install.Patcher)!);
         File.WriteAllText(Install.Patcher, "fixture");
         var originalSettings = File.ReadAllText(Install.Config);
+        Assert(Install.Options()["drawing"] == null, "drawing enabled by default");
         using (var batch = new FileBatch()) {
-            Install.SaveOptions(batch, new JsonObject { ["scale"] = 1.25 });
+            Install.SaveOptions(batch, new JsonObject { ["scale"] = 1.25, ["drawing"] = false });
             batch.Commit();
         }
         Assert(Install.Options()["holdHotkey"]!.ToString() == "KeyP" && Install.Options()["scale"]!.GetValue<double>() == 1.25
+            && Install.Options()["drawing"]!.GetValue<bool>() == false
             && File.ReadAllText(Install.Config) == originalSettings, "import preferences without editing Discord settings");
         File.WriteAllText(Install.Overlay, "old");
         using (var locked = File.Open(Install.Patcher, FileMode.Open, FileAccess.Read, FileShare.None))
@@ -179,7 +181,7 @@ static class Test
             scale = 1.0, dot = false, showNames = true
         }));
         Assert(!viewerPayload.HasHost && viewerPayload.Viewer != null && viewerPayload.Viewer.Area == new Rectangle(-1920, 0, 1920, 1080)
-            && viewerPayload.Viewer.HotkeyVk == 0xA0, "viewer-only overlay payload");
+            && viewerPayload.Viewer.HotkeyVk == 0xA0 && viewerPayload.Drawing, "viewer-only overlay payload");
         var bothPayload = StartupPayload.Parse(JsonSerializer.Serialize(new
         {
             wsUrl = Relay.WebSocketUrl, sessionId = "session12345", overlayToken = new string('o', 30), monitor = 1, region = new { x = 0, y = 0, width = 2560, height = 1440 },
@@ -193,6 +195,56 @@ static class Test
         try { StartupPayload.Parse("""{"wsUrl":"wss://lookhere-relay.onrender.com/ws","viewer":{"sessionId":"session12345","viewerToken":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"}}"""); }
         catch (FormatException) { missingAreaRejected = true; }
         Assert(missingAreaRejected, "viewer overlay payload requires a watch area");
+        var noDrawPayload = StartupPayload.Parse(JsonSerializer.Serialize(new
+        {
+            wsUrl = Relay.WebSocketUrl, monitor = 1, drawing = false,
+            viewer = new { sessionId = "session12345", viewerToken = new string('v', 30), wsUrl = Relay.WebSocketUrl, area = new { x = 0, y = 0, width = 1280, height = 720 }, hotkeyVk = 0xA0, requireDiscordFocus = true }
+        }));
+        Assert(!noDrawPayload.Drawing && bothPayload.Drawing, "drawing setting reaches the overlay payload");
+        Assert(Standalone.DisplayHotkey(null) == "Left Shift" && Standalone.DisplayHotkey("ShiftLeft") == "Left Shift"
+            && Standalone.DisplayHotkey("ShiftRight") == "Right Shift" && Standalone.DisplayHotkey("KeyP") == "P"
+            && Standalone.DisplayHotkey("Digit7") == "7" && Standalone.DisplayHotkey("Backquote") == "`", "hotkey display names");
+        Assert(Standalone.InstructionText("ShiftLeft", true) == "Hold Left Shift To Point · Middle Click To Ping Or Hold To Draw"
+            && Standalone.InstructionText("ShiftLeft", false) == "Hold Left Shift To Point · Middle Click To Ping"
+            && Standalone.InstructionText("KeyP", true) == "Hold P To Point · Middle Click To Ping Or Hold To Draw"
+            && Standalone.InstructionText(null, false) == "Hold Left Shift To Point · Middle Click To Ping", "drawing instruction text reflects the hotkey and setting");
+        Assert(UpdateCard.For(false, false, null) == new UpdateCardContent("Check For Updates", null, true, false)
+            && UpdateCard.For(true, false, null) == new UpdateCardContent("Checking For Updates...", null, false, false)
+            && UpdateCard.For(true, true, "0.6.0") == new UpdateCardContent("Checking For Updates...", null, false, false)
+            && UpdateCard.For(false, true, "0.6.0") == new UpdateCardContent("Update Now", "v0.6.0", false, true)
+            && UpdateCard.For(false, true, null) == new UpdateCardContent("Check For Updates", null, true, false)
+            && UpdateCard.For(false, false, "0.6.0") == new UpdateCardContent("Check For Updates", null, true, false), "update card states");
+        var trails = new DrawingState();
+        var trailColor = Color.FromArgb(0x25, 0xD9, 0xBE);
+        trails.Add("a:1", "a", trailColor, 0.25, 0.5, 1000);
+        trails.Add("a:1", "a", trailColor, 0.25, 0.5, 1010);
+        trails.Add("a:1", "a", trailColor, 0.75, 0.5, 1032);
+        Assert(trails.Any && trails.PointCount == 2 && trails.Prune(4031) && trails.PointCount == 1
+            && !trails.Prune(4032) && !trails.Any && trails.PointCount == 0, "drawing state fades and prunes expired points after three seconds");
+        trails.Add("a:2", "a", trailColor, 0.1, 0.1, 5000);
+        trails.Add("b:1", "b", Color.White, 0.2, 0.2, 5000);
+        trails.RemoveOwner("a");
+        Assert(trails.Any && trails.PointCount == 1, "drawing cleanup removes one viewer");
+        trails.Clear();
+        Assert(!trails.Any && trails.PointCount == 0, "drawing cleanup clears all strokes");
+        for (int i = 0; i < 4000; i++) trails.Add("c:1", "c", trailColor, i / 5000.0, 0.5, 6000 + i);
+        Assert(trails.PointCount == 160, "drawing stroke point count is bounded");
+        for (int i = 0; i < 300; i++) trails.Add("s" + i, "d", trailColor, i / 1000.0, 0.25, 7000 + i);
+        Assert(trails.PointCount <= 2048, "drawing memory is bounded across many strokes");
+        var press = new DrawPress();
+        Assert(press.Update(true, true, false, true, 1000) == DrawPressResult.None, "drawing press waits for hold or release");
+        Assert(press.Update(true, false, true, true, 1100) == DrawPressResult.Ping && !press.Holding, "short middle-click release pings instead of drawing");
+        Assert(press.Update(true, true, false, true, 2000) == DrawPressResult.None, "second press starts a pending hold");
+        Assert(press.Update(true, true, true, true, 2150) == DrawPressResult.None && !press.Holding, "a hold shorter than the threshold does not draw yet");
+        Assert(press.Update(true, true, true, true, 2180) == DrawPressResult.StartStroke && press.Holding, "holding past the threshold starts a stroke");
+        Assert(press.Update(true, true, true, true, 2250) == DrawPressResult.None && press.Holding, "a held button keeps drawing without duplicate strokes");
+        Assert(press.Update(true, false, true, true, 2300) == DrawPressResult.StopStroke && !press.Holding, "releasing stops the stroke without a ping");
+        Assert(press.Update(false, true, true, true, 3000) == DrawPressResult.Ping && !press.Holding, "disabled drawing pings immediately on press");
+        Assert(press.Update(false, true, true, true, 3500) == DrawPressResult.None && !press.Holding, "disabled drawing never starts strokes");
+        Assert(press.Update(false, false, true, true, 3600) == DrawPressResult.None, "disabled drawing release does nothing");
+        Assert(press.Update(true, true, true, true, 4000) == DrawPressResult.None, "hold pending before hotkey loss");
+        Assert(press.Update(true, true, true, true, 4200) == DrawPressResult.StartStroke, "hold starts a stroke before hotkey loss");
+        Assert(press.Update(true, true, true, false, 4250) == DrawPressResult.StopStroke && !press.Holding, "losing the hotkey stops drawing");
         Directory.Delete(temp, true);
     }
 }

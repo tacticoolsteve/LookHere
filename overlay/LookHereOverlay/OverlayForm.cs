@@ -27,6 +27,7 @@ internal sealed class OverlayForm : Form
     private readonly Dictionary<string, ViewerInfo> _viewers = new(StringComparer.Ordinal);
     private readonly Dictionary<string, PointerState> _pointers = new(StringComparer.Ordinal);
     private readonly List<PingState> _pings = new();
+    private readonly DrawingState _drawing = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly System.Windows.Forms.Timer _animTimer;
     private readonly System.Windows.Forms.Timer _geometryTimer;
@@ -118,6 +119,7 @@ internal sealed class OverlayForm : Form
     {
         _pointers.Clear();
         _pings.Clear();
+        _drawing.Clear();
         _animTimer.Stop();
         RedrawStatic();
         if (_payload.Viewer == null) RequestExit();
@@ -251,7 +253,7 @@ internal sealed class OverlayForm : Form
 
     private void StopAnimationIfIdle()
     {
-        if (_pointers.Count == 0 && _pings.Count == 0) _animTimer.Stop();
+        if (_pointers.Count == 0 && _pings.Count == 0 && !_drawing.Any) _animTimer.Stop();
     }
 
     private void OnAnimationTick()
@@ -285,6 +287,7 @@ internal sealed class OverlayForm : Form
             else active = true;
         }
 
+        if (_drawing.Prune(now)) active = true;
         Draw();
         if (!active) _animTimer.Stop();
     }
@@ -413,6 +416,7 @@ internal sealed class OverlayForm : Form
         if (_exitRequested) return;
         _pointers.Clear();
         _pings.Clear();
+        _drawing.Clear();
         _animTimer.Stop();
         Draw();
     }
@@ -485,12 +489,16 @@ internal sealed class OverlayForm : Form
                         {
                             _viewers.Remove(id);
                             _pointers.Remove(id);
+                            _drawing.RemoveOwner(id);
                             RedrawStatic();
                         }
                     }
                     break;
                 case "p":
                     HandlePointer(root);
+                    break;
+                case "d":
+                    HandleDraw(root);
                     break;
                 case "h":
                     if (root.TryGetProperty("id", out var hideIdEl) && hideIdEl.ValueKind == JsonValueKind.String)
@@ -505,6 +513,7 @@ internal sealed class OverlayForm : Form
                 case "clear":
                     _pointers.Clear();
                     _pings.Clear();
+                    _drawing.Clear();
                     RedrawStatic();
                     break;
                 case "end":
@@ -527,6 +536,7 @@ internal sealed class OverlayForm : Form
     {
         _pointers.Clear();
         _pings.Clear();
+        _drawing.Clear();
         _viewers.Clear();
 
         if (root.TryGetProperty("viewers", out var viewersEl) && viewersEl.ValueKind == JsonValueKind.Array)
@@ -575,6 +585,31 @@ internal sealed class OverlayForm : Form
             EnsureAnimation();
     }
 
+    private void HandleDraw(JsonElement root)
+    {
+        string? id = root.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
+        if (string.IsNullOrEmpty(id)) return;
+        if (!root.TryGetProperty("s", out var sEl) || sEl.ValueKind != JsonValueKind.Number || !sEl.TryGetInt64(out long strokeId) || strokeId < 0) return;
+        if (!ReadNormalized(root, "x", out double x) || !ReadNormalized(root, "y", out double y)) return;
+        var color = _viewers.TryGetValue(id, out var viewer) ? viewer.Color : ColorUtil.Blurple;
+        if (root.TryGetProperty("c", out var colorEl) && colorEl.ValueKind == JsonValueKind.String)
+            color = ColorUtil.ParseHex(colorEl.GetString());
+        if (viewer == null) _viewers[id] = new ViewerInfo { Id = id, Color = color };
+        else viewer.Color = color;
+        if (_pointers.TryGetValue(id, out var pointer))
+        {
+            pointer.TargetX = x;
+            pointer.TargetY = y;
+        }
+        else
+        {
+            _pointers[id] = new PointerState { X = x, Y = y, TargetX = x, TargetY = y, ViewerLayer = false };
+        }
+        // Even with drawing off locally, the frame still moves the viewer's pointer.
+        if (_payload.Drawing) _drawing.Add(id + ":" + strokeId, id, color, x, y, _clock.ElapsedMilliseconds);
+        EnsureAnimation();
+    }
+
     private void HandlePing(JsonElement root)
     {
         string? id = root.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
@@ -590,7 +625,8 @@ internal sealed class OverlayForm : Form
     private void Draw()
     {
         if (!IsHandleCreated) return;
-        bool idle = _pointers.Count == 0 && _pings.Count == 0;
+        _drawing.Prune(_clock.ElapsedMilliseconds);
+        bool idle = _pointers.Count == 0 && _pings.Count == 0 && !_drawing.Any;
         if (idle) _geometryTimer.Stop();
         else if (!_geometryTimer.Enabled)
         {
@@ -615,6 +651,7 @@ internal sealed class OverlayForm : Form
             }
             foreach (var p in _pointers.Values) Include(p.X, p.Y, _payload.ShowNames ? 250 : 48);
             foreach (var p in _pings) Include(p.X, p.Y, 48);
+            _drawing.CollectBounds((x, y) => Include(x, y, 24));
             int w = Math.Min(area.Width, _bounds.Width), h = Math.Min(area.Height, _bounds.Height);
             _surface = new Rectangle(Math.Clamp(area.X, 0, _bounds.Width - w),
                 Math.Clamp(area.Y, 0, _bounds.Height - h), w, h);
@@ -625,6 +662,7 @@ internal sealed class OverlayForm : Form
         _canvas.Clear(Color.Transparent);
         if (idle || _bounds.IsEmpty) { PresentLayeredSurface(); return; }
         _canvas.TranslateTransform(-_surface.X, -_surface.Y);
+        if (_drawing.Any) _drawing.Draw(_canvas, _clock.ElapsedMilliseconds, ScaleForHeight(_bounds.Height), _bounds.Width, _bounds.Height);
         DrawPings(_canvas, _clock.ElapsedMilliseconds);
         DrawPointers(_canvas);
         PresentLayeredSurface();
