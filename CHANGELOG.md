@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.4
+
+- Fix duplicate incoming viewers when switching streams or reconnecting.
+
 ## 0.5.3
 
 - Choose a persistent cursor color shared with the streamer.

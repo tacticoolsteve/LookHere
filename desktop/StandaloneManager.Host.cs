@@ -202,7 +202,8 @@ internal sealed partial class StandaloneManager
 
     private static ConnectedViewer ReadViewer(JsonElement item, string id) =>
         new(id, item.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String ? name.GetString() ?? "Viewer" : "Viewer",
-            item.TryGetProperty("avatarUrl", out var avatar) && avatar.ValueKind == JsonValueKind.String ? avatar.GetString() : null);
+            item.TryGetProperty("avatarUrl", out var avatar) && avatar.ValueKind == JsonValueKind.String ? avatar.GetString() : null,
+            item.TryGetProperty("presenceId", out var presence) && presence.ValueKind == JsonValueKind.String ? presence.GetString() : null);
 
     private void OnHostReady(int gen, HostSession host, string json)
     {

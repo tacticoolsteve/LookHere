@@ -69,6 +69,7 @@ interface Grant {
 
 interface Viewer {
     voiceUser?: string;
+    presenceId?: string;
     avatarUrl?: string;
     id: string;
     tokenHash: string;
@@ -275,8 +276,8 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         }
     }
 
-    function viewerPayload(viewer: Viewer): { id: string; name: string; color: string; avatarUrl?: string; } {
-        return { id: viewer.id, name: viewer.name, color: viewer.color, avatarUrl: viewer.avatarUrl };
+    function viewerPayload(viewer: Viewer) {
+        return { id: viewer.id, name: viewer.name, color: viewer.color, avatarUrl: viewer.avatarUrl, presenceId: viewer.presenceId };
     }
 
     function pointersPayload(session: Session): Array<{ id: string; x: number; y: number; }> {
@@ -422,10 +423,12 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         if (viewer.socket !== ws) return;
         viewer.socket = null;
         removeActivePointer(session, viewer, true);
+        // Keep the token available for reconnects, but only show live connections.
+        broadcastPeers(session, JSON.stringify({ t: "leave", id: viewer.id }));
         viewer.disconnectTimer = clearTimer(viewer.disconnectTimer);
         viewer.disconnectTimer = setTimeout(() => {
             viewer.disconnectTimer = null;
-            removeViewer(session, viewer.id, true);
+            removeViewer(session, viewer.id, false);
         }, opts.viewerGraceMs);
         viewer.disconnectTimer.unref?.();
     }
@@ -881,9 +884,10 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             }
             for (const viewer of session.viewers.values()) {
                 if (viewer.voiceUser && matches(viewer.voiceUser, session.discoveryKey, false)) continue;
+                const connected = viewer.socket !== null;
                 closeSocket(viewer.socket, 4004, "voice_left");
                 viewer.socket = null;
-                removeViewer(session, viewer.id, true);
+                removeViewer(session, viewer.id, connected);
             }
         }
     }
@@ -1066,8 +1070,13 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         const viewerId = newViewerId(session);
         const viewerToken = randomBytes(32).toString("base64url");
         const tokenHash = sha256(viewerToken);
+        // Group overlapping sockets only within this session, using verified voice membership.
+        const presenceId = grant
+            ? [...session.viewers.values()].find(v => v.voiceUser === grant.userId)?.presenceId ?? viewerId
+            : undefined;
         const viewer: Viewer = {
             voiceUser: grant?.userId,
+            presenceId,
             avatarUrl: grant ? avatars.get(grant.userId) : undefined,
             id: viewerId,
             tokenHash,

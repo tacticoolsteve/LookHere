@@ -33,7 +33,7 @@ internal sealed class StandaloneSnapshot
     public string HostLobbyCode { get; init; } = "";
     public string HostLobbyName { get; init; } = "";
     public string InviteCode { get; init; } = "";
-    public int ViewerCount { get; init; }
+    public int ViewerCount => IncomingViewers.Count;
     public int PointingCount { get; init; }
     public bool InviteOnly { get; init; }
     public bool ViewerActive { get; init; }
@@ -850,7 +850,8 @@ internal sealed partial class StandaloneManager : IDisposable
             SignedIn = _signedIn,
             AccountName = _signedIn ? DisplayName() : "",
             AccountAvatar = _signedIn ? _userAvatar : null,
-            IncomingViewers = host?.State == "connected" ? host.Viewers.Values.ToArray() : [],
+            IncomingViewers = host?.State == "connected"
+                ? host.Viewers.Values.DistinctBy(v => v.PresenceId ?? v.Id).ToArray() : [],
             Configured = _configured,
             RelayStatus = _relayOffline ? "Reconnecting" : _configLoaded ? "Relay online" : "Checking relay",
             BotReady = _botReady,
@@ -874,7 +875,6 @@ internal sealed partial class StandaloneManager : IDisposable
             HostLobbyCode = _manualHost ? _manualHostCode : "",
             HostLobbyName = host != null && host.Mode == "auto" && lobby != null ? Standalone.LobbyLabel(lobby) : (_manualHost ? "Manual lobby code" : ""),
             InviteCode = host?.JoinCode ?? "",
-            ViewerCount = host?.Viewers.Count ?? 0,
             PointingCount = host?.PointingCount ?? 0,
             InviteOnly = _inviteOnly,
             ViewerActive = viewer != null || _manualWatch != null || _waitingFor != null,

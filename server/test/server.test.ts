@@ -159,7 +159,7 @@ test("health and service endpoints are UptimeRobot compatible", async t => {
     const body = await health.json();
     assert.equal(body.status, "ok");
     assert.equal(body.service, "lookhere-relay");
-    assert.equal(body.version, "0.5.3");
+    assert.equal(body.version, "0.5.4");
     assert.equal(body.sessions, 0);
     assert.equal(body.connections, 0);
 
@@ -395,11 +395,13 @@ test("viewer grace keeps identity for reconnects and removes stale viewers", asy
 
     v1.terminate();
     await host.waitFor("h");
+    assert.equal((await host.waitFor("leave")).id, v1.ready.self.id);
     const v2 = await Client.authed(wsUrl, { role: "viewer", sessionId: joined.json.sessionId, token: joined.json.viewerToken });
     await host.waitFor("join");
     // Reconnect within the grace window; viewer must not be dropped afterwards.
     await new Promise(resolve => setTimeout(resolve, 140));
-    assert.equal(host.received("leave"), false);
+    assert.equal(v2.ready.self.id, v1.ready.self.id);
+    await host.expectNo("leave");
 
     // Disconnect for real and wait past the grace window.
     v2.terminate();
@@ -704,7 +706,7 @@ test("Discord endpoints stay off and safe without configuration", async t => {
     assert.deepEqual(lobby.json, { configured: false, botReady: false, lobby: null });
     const root = await (await fetch(`${base}/`)).json();
     assert.equal(root.discord, false);
-    assert.equal(root.version, "0.5.3");
+    assert.equal(root.version, "0.5.4");
 });
 
 test("Discord lobby matches users with a verified OAuth token", async t => {
@@ -893,6 +895,9 @@ test("voice grants are role-bound and single use, channel moves revoke sockets, 
     const late = await request((await poll("viewer")).viewerGrant);
     const peer = await Client.authed(wsUrl, { role: "viewer", sessionId, token: late.json.viewerToken });
     assert.deepEqual(peer.ready.pointers, []);
+    assert.ok(v.ready.self.presenceId);
+    assert.equal(peer.ready.self.presenceId, v.ready.self.presenceId);
+    assert.notEqual(peer.ready.self.id, v.ready.self.id);
     v.send({ t: "p", x: 0.6, y: 0.25 });
     v.send({ t: "ping", x: 0.6, y: 0.25, n: 1 });
     await overlay.waitFor("p");

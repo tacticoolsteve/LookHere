@@ -28,6 +28,8 @@ try
     {
         await Task.Delay(200);
         var s = manager.Snapshot;
+        if (!monitor && s.ViewerCount > 1) throw new Exception("Duplicate incoming viewer after switching");
+        if (s.ViewerCount != s.IncomingViewers.Count) throw new Exception("Viewer list and count disagree");
         if (monitor && s.WatchMode != "monitor") throw new Exception("New installation must default to monitor");
         if (s.InLobby && s.OtherStreams.Count == 2 && s.HostConnected && chosen.Add(s.HostLobbyName))
         {
