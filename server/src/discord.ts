@@ -22,6 +22,7 @@ export interface DiscordUser {
     id: string;
     username: string;
     handle?: string;
+    avatar?: string;
     expires?: number;
 }
 
@@ -444,7 +445,7 @@ export async function verifyDiscordToken(
         const username = typeof body.global_name === "string" && body.global_name.trim()
             ? body.global_name.trim()
             : typeof body.username === "string" && body.username.trim() ? body.username.trim() : "Discord user";
-        return { id: body.id, username: username.slice(0, 64), handle: typeof body.username === "string" ? body.username : undefined, expires: Date.parse(auth.expires) };
+        return { id: body.id, username: username.slice(0, 64), handle: typeof body.username === "string" ? body.username : undefined, expires: Date.parse(auth.expires), ...(typeof body.avatar === "string" && /^(a_)?[a-f0-9]{32}$/.test(body.avatar) ? { avatar: body.avatar } : {}) };
     } catch {
         throw new Error("Discord unavailable");
     }

@@ -200,6 +200,10 @@ internal sealed partial class StandaloneManager
         catch (JsonException) { return false; }
     }
 
+    private static ConnectedViewer ReadViewer(JsonElement item, string id) =>
+        new(id, item.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String ? name.GetString() ?? "Viewer" : "Viewer",
+            item.TryGetProperty("avatarUrl", out var avatar) && avatar.ValueKind == JsonValueKind.String ? avatar.GetString() : null);
+
     private void OnHostReady(int gen, HostSession host, string json)
     {
         if (_host != host || _hostGen != gen) return;
@@ -218,7 +222,7 @@ internal sealed partial class StandaloneManager
                 {
                     if (item.ValueKind != JsonValueKind.Object) continue;
                     if (item.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String && idEl.GetString() is string id && id.Length > 0)
-                        host.Viewers.Add(id);
+                        host.Viewers[id] = ReadViewer(item, id);
                 }
             }
             if (root.TryGetProperty("pointingCount", out var countEl) && countEl.ValueKind == JsonValueKind.Number && countEl.TryGetInt32(out int pointing))
@@ -252,7 +256,7 @@ internal sealed partial class StandaloneManager
                     if (root.TryGetProperty("viewer", out var viewerEl) && viewerEl.ValueKind == JsonValueKind.Object
                         && viewerEl.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String)
                         viewerId = idEl.GetString();
-                    if (!string.IsNullOrEmpty(viewerId) && host.Viewers.Add(viewerId!)) Publish();
+                    if (!string.IsNullOrEmpty(viewerId)) { host.Viewers[viewerId] = ReadViewer(viewerEl, viewerId); Publish(); }
                     break;
                 case "leave":
                     if (root.TryGetProperty("id", out var leaveEl) && leaveEl.ValueKind == JsonValueKind.String)

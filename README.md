@@ -16,7 +16,7 @@ Change the pointer key, size and names in **Settings**. Use **Reconnect** on Str
 
 1. New installs default to **Whole monitor**. Select the monitor showing Discord and choose **Watch** for the intended signed-in streamer. For automatic switching, select **Discord focus** instead. Existing watch area choices are preserved.
 2. Both people sign in and enable automatic lobbies. The streamer selects the monitor or window being shared.
-3. Click a stream in Discord so it becomes larger than the thumbnails. Wait for LookHere to connect, then hold **Left Shift** over the picture. Click to ping. Releasing Shift hides the ring. In Whole monitor mode, use Watch or Next stream to switch. Discord focus follows the large stream automatically.
+3. Click a stream in Discord so it becomes larger than the thumbnails. Wait for LookHere to connect, then hold **Left Shift** over the picture. Middle-click to ping. Releasing Shift hides the ring. In Whole monitor mode, use Watch or Next stream to switch. Discord focus follows the large stream automatically.
 4. For a manual code, enlarge the host's video first. The code fixes the recipient. The first detected large stream is used for placement. To switch hosts, stop watching and enter their code.
 
 The launcher reads the English call tile accessibility labels and screen rectangles locally using Windows UI Automation. No screenshots are taken. Automatic mode uses the signed-in streamer's Discord username from the relay. It skips ambiguous grids, cameras and unverified names. If a tile cannot be read, use **Custom region** with **Watch**. Keep Discord at normal video zoom.
@@ -25,7 +25,7 @@ The launcher reads the English call tile accessibility labels and screen rectang
 - **Automatic lobbies** — With *Find streams in my voice channel automatically* on, LookHere asks the relay's Discord bot for your voice channel. When you start a stream (Go Live), LookHere becomes the host for that stream's lobby. Choose Watch to select a signed-in streamer. Leaving the channel clears that choice. Refresh requests an updated list. The share and watch areas are chosen on the Streams tab: a whole monitor, a chosen window or a custom region.
 - **Lobby codes** — Without Discord sign-in, choose **Use lobby code**. LookHere shows a 16-character code like `ABCD-EFGH-JKLM-NPQR`. A viewer types that code under **Join with a lobby code** and chooses **Watch with code**. The host can clear all pointers and require the invite code (the separate code shown under the lobby code) before viewers can point.
 - **Share and watch at the same time** — One overlay process draws your hosted session and your watched stream together. The overlay is click-through, never takes focus and is excluded from your own screen capture, so friends' pointers never show up in a stream you share. Keep the launcher open, or in the system tray (enable tray mode in Settings), while you share or watch.
-- **Pointers and pings** — Viewers move over the watched stream, hold the hotkey (default Left Shift) and left-click to ping. The viewer overlay only sends pointers while Discord is the active window.
+- **Pointers and pings** — Viewers move over the watched stream, hold the hotkey (default Left Shift) and middle-click to ping. The viewer overlay only sends pointers while Discord is the active window.
 
 ### Align standalone pointers
 

@@ -15,7 +15,7 @@ public partial class MainWindow : Window
     readonly StandaloneManager manager;
     readonly string prefsPath = Path.Combine(Install.Root, "launcher.json");
     readonly JsonObject prefs;
-    readonly Forms.NotifyIcon tray = new() { Text = "LookHere", Icon = System.Drawing.SystemIcons.Application };
+    readonly Forms.NotifyIcon tray = new() { Text = "LookHere", Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? System.Drawing.SystemIcons.Application };
     readonly CancellationTokenSource lifetime = new();
     JsonObject options;
     JsonObject savedOptions;
@@ -283,7 +283,7 @@ public partial class MainWindow : Window
         string[] keys = ["ShiftLeft", "ShiftRight", "Backquote", "ControlLeft", "AltLeft", "Space", "KeyP", "KeyQ", "KeyX"];
         var hotkey = options["holdHotkey"]?.ToString() ?? "ShiftLeft";
         if (!keys.Contains(hotkey)) keys = [hotkey, .. keys];
-        Row(box, "Hold to point", "Hold this key over the video. Click to ping.",
+        Row(box, "Hold to point", "Hold this key over the video. Middle-click to ping.",
             Choice(keys.Select(k => k.Replace("ShiftLeft", "Left Shift").Replace("ShiftRight", "Right Shift")).ToArray(), Array.IndexOf(keys, hotkey), i => options["holdHotkey"] = keys[i]));
         double[] scales = [.75, 1, 1.25, 1.5, 2];
         Row(box, "Pointer size", "", Choice(["75%", "100%", "125%", "150%", "200%"], Array.IndexOf(scales, options["scale"]?.GetValue<double>() ?? 1), i => options["scale"] = scales[i]));

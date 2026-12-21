@@ -8,6 +8,8 @@ internal sealed class StandaloneSnapshot
 {
     public bool SignedIn { get; init; }
     public string AccountName { get; init; } = "";
+    public string? AccountAvatar { get; init; }
+    public IReadOnlyList<ConnectedViewer> IncomingViewers { get; init; } = [];
     public bool Configured { get; init; }
     public string RelayStatus { get; init; } = "Checking relay";
     public bool BotReady { get; init; }
@@ -70,7 +72,7 @@ internal sealed class HostSession
     public bool NeedsCreate;
     public bool ForceAspect = true;
     public double LastAspect = -1;
-    public readonly HashSet<string> Viewers = new(StringComparer.Ordinal);
+    public readonly Dictionary<string, ConnectedViewer> Viewers = new(StringComparer.Ordinal);
     public int PointingCount;
     public volatile bool Stopped;
     public volatile HostWire? Wire;
@@ -199,7 +201,7 @@ internal sealed partial class StandaloneManager : IDisposable
     private DateTime _nextConfigAt = DateTime.MinValue;
     private bool _signedIn, _signingIn;
     private int _authEpoch;
-    private string? _userId, _userName;
+    private string? _userId, _userName, _userAvatar;
     private LobbyInfo? _lobby;
     private string _lobbySig = "";
     private string _lobbyStreamsSig = "";
@@ -725,7 +727,7 @@ internal sealed partial class StandaloneManager : IDisposable
         if (lobby == null) return "";
         return lobby.GuildId + ":" + lobby.ChannelId
             + ":" + string.Join(",", lobby.Members.Select(m => m.Id + (m.Streaming ? "*" : "") + "=" + m.Name))
-            + ":" + string.Join(",", lobby.Streams.Select(s => s.UserId + "=" + s.Name + "=" + s.Handle + "=" + s.Ready));
+            + ":" + string.Join(",", lobby.Streams.Select(s => s.UserId + "=" + s.Name + "=" + s.Handle + "=" + s.Ready + "=" + s.AvatarUrl));
     }
 
     private static bool PluginActive()
@@ -818,6 +820,8 @@ internal sealed partial class StandaloneManager : IDisposable
         {
             SignedIn = _signedIn,
             AccountName = _signedIn ? DisplayName() : "",
+            AccountAvatar = _signedIn ? _userAvatar : null,
+            IncomingViewers = host?.State == "connected" ? host.Viewers.Values.ToArray() : [],
             Configured = _configured,
             RelayStatus = _relayOffline ? "Reconnecting" : _configLoaded ? "Relay online" : "Checking relay",
             BotReady = _botReady,

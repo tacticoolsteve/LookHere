@@ -160,7 +160,7 @@ internal static class RelayApi
         string? userId = json?["user"]?["id"]?.ToString();
         string? userName = json?["user"]?["username"]?.ToString();
         return new LobbyResult(true, botReady, userId, userName, ParseLobby(json?["lobby"]),
-            json?["hostGrant"]?.ToString(), json?["viewerGrant"]?.ToString());
+            json?["hostGrant"]?.ToString(), json?["viewerGrant"]?.ToString(), json?["user"]?["avatarUrl"]?.ToString());
     }
 
     internal static LobbyInfo? ParseLobby(JsonNode? node)
@@ -188,7 +188,7 @@ internal static class RelayApi
             {
                 string? id = item?["userId"]?.ToString();
                 if (string.IsNullOrEmpty(id)) continue;
-                streams.Add(new LobbyStream(id, item?["name"]?.ToString() ?? "Member", item?["handle"]?.ToString(), item?["ready"]?.GetValue<bool>()));
+                streams.Add(new LobbyStream(id, item?["name"]?.ToString() ?? "Member", item?["handle"]?.ToString(), item?["ready"]?.GetValue<bool>(), item?["avatarUrl"]?.ToString()));
             }
         }
         return new LobbyInfo(guildId, obj["guildName"]?.ToString(), channelId, obj["channelName"]?.ToString(), members, streams);

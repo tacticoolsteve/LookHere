@@ -48,11 +48,12 @@ internal readonly record struct Area(int X, int Y, int Width, int Height)
     }
 }
 
-internal sealed record LobbyStream(string UserId, string Name, string? Handle = null, bool? Ready = null);
+internal sealed record LobbyStream(string UserId, string Name, string? Handle = null, bool? Ready = null, string? AvatarUrl = null);
 internal sealed record LobbyMember(string Id, string Name, bool Streaming);
 internal sealed record LobbyInfo(string GuildId, string? GuildName, string ChannelId, string? ChannelName, IReadOnlyList<LobbyMember> Members, IReadOnlyList<LobbyStream> Streams);
 internal sealed record DiscordConfigInfo(bool Configured, string? ClientId, bool BotReady);
-internal sealed record LobbyResult(bool Configured, bool BotReady, string? UserId, string? UserName, LobbyInfo? Lobby, string? HostGrant = null, string? ViewerGrant = null);
+internal sealed record LobbyResult(bool Configured, bool BotReady, string? UserId, string? UserName, LobbyInfo? Lobby, string? HostGrant = null, string? ViewerGrant = null, string? AvatarUrl = null);
+internal sealed record ConnectedViewer(string Id, string Name, string? AvatarUrl);
 internal sealed record SessionCreated(string SessionId, string HostToken, string OverlayToken, string JoinCode, string WsUrl, bool Enabled, string Access);
 internal sealed record SessionJoined(string SessionId, string ViewerToken, string WsUrl, bool CanPoint, bool CodeRequired, double? Aspect);
 

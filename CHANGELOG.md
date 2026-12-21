@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.3
+
+- Refresh Streams, add avatars and incoming viewers, brand Windows icons, and use middle-click to ping.
+
 ## 0.4.2
 
 - Refresh sidebar navigation and scrollbars. Add four themes and six accent colors in Settings.

@@ -78,6 +78,7 @@ internal sealed partial class StandaloneManager
         _lobbyErrorShown = null;
         _userId = null;
         _userName = null;
+        _userAvatar = null;
         _autoHostNextAt = DateTime.MinValue;
         _nextLobbyAt = DateTime.MinValue;
         _auth.SignOut();
@@ -232,7 +233,8 @@ internal sealed partial class StandaloneManager
         _lobbyError = null;
         _lobbyErrorShown = null;
         _lastLobbyOkAt = now;
-        bool dirty = recovering || _botReady != result.BotReady || _userId != result.UserId || _userName != result.UserName;
+        bool dirty = recovering || _botReady != result.BotReady || _userId != result.UserId || _userName != result.UserName || _userAvatar != result.AvatarUrl;
+        _userAvatar = result.AvatarUrl;
         _botReady = result.BotReady;
         _hostGrant = result.HostGrant;
         _viewerGrant = result.ViewerGrant;

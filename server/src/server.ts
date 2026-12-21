@@ -69,6 +69,7 @@ interface Grant {
 
 interface Viewer {
     voiceUser?: string;
+    avatarUrl?: string;
     id: string;
     tokenHash: string;
     name: string;
@@ -274,8 +275,8 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         }
     }
 
-    function viewerPayload(viewer: Viewer): { id: string; name: string; color: string; } {
-        return { id: viewer.id, name: viewer.name, color: viewer.color };
+    function viewerPayload(viewer: Viewer): { id: string; name: string; color: string; avatarUrl?: string; } {
+        return { id: viewer.id, name: viewer.name, color: viewer.color, avatarUrl: viewer.avatarUrl };
     }
 
     function pointersPayload(session: Session): Array<{ id: string; x: number; y: number; }> {
@@ -826,6 +827,13 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
     const grants = new Map<string, Grant>();
     const leases = new Map<string, number>();
     const handles = new Map<string, string>();
+    const avatars = new Map<string, string>();
+    function avatarUrl(user: { id: string; avatar?: string }): string | undefined {
+        if (!/^\d{5,32}$/.test(user.id)) return undefined;
+        if (user.avatar && /^(a_)?[a-f0-9]{32}$/.test(user.avatar))
+            return "https://cdn.discordapp.com/avatars/" + user.id + "/" + user.avatar + ".png?size=64";
+        return "https://cdn.discordapp.com/embed/avatars/" + (BigInt(user.id) >> 22n) % 6n + ".png";
+    }
     function issueGrant(grant: Grant): string {
         const token = randomBytes(32).toString("base64url");
         if (grants.size >= 4096) grants.delete(grants.keys().next().value!);
@@ -881,13 +889,14 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             grants.clear();
             leases.clear();
             handles.clear();
+            avatars.clear();
         }
         reconcileVoice();
     });
     const voiceSweep = setInterval(() => {
         const now = Date.now();
         for (const [key, grant] of grants) if (grant.expires <= now) grants.delete(key);
-        for (const [id, expires] of leases) if (expires <= now) { leases.delete(id); handles.delete(id); }
+        for (const [id, expires] of leases) if (expires <= now) { leases.delete(id); handles.delete(id); avatars.delete(id); }
         reconcileVoice();
     }, 5000);
     voiceSweep.unref();
@@ -1056,6 +1065,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         const tokenHash = sha256(viewerToken);
         const viewer: Viewer = {
             voiceUser: grant?.userId,
+            avatarUrl: grant ? avatars.get(grant.userId) : undefined,
             id: viewerId,
             tokenHash,
             name: sanitizeName(body.name),
@@ -1117,7 +1127,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             respond(res, 401, { error: "unauthorized" });
             return;
         }
-        let user: { id: string; username: string; handle?: string; } | null = null;
+        let user: { id: string; username: string; handle?: string; avatar?: string; } | null = null;
         try {
             user = await discord.verifyUser(match[1]!);
         } catch {
@@ -1139,6 +1149,8 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             const now = Date.now();
             leases.set(user.id, now + 30000);
             if (user.handle) handles.set(user.id, user.handle);
+            const avatar = avatarUrl(user);
+            if (avatar) avatars.set(user.id, avatar);
             // Filter only the response. Keep the gateway directory intact for authorization.
             // Include self immediately so the first poll can start automatic hosting.
             const streams = lobby.streams
@@ -1148,7 +1160,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
                     if (!handle || s.userId === userId) return handle ? { ...s, handle, name: handle } : s;
                     const key = voiceDiscovery(lobby!.guildId, lobby!.channelId, s.userId);
                     const session = sessions.get(sessionsByDiscovery.get(key) ?? "");
-                    return { ...s, handle, name: handle, ready: !!session?.hostConnected && !session.ended };
+                    return { ...s, handle, name: handle, avatarUrl: avatars.get(s.userId), ready: !!session?.hostConnected && !session.ended };
                 });
             lobby = { ...lobby, streams };
             const base = { userId: user.id, guildId: lobby.guildId, channelId: lobby.channelId, expires: now + 15000 };
@@ -1159,7 +1171,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             hostGrant, viewerGrant,
             configured: true,
             botReady: discord.botReady(),
-            user: { id: user.id, username: user.username },
+            user: { id: user.id, username: user.username, avatarUrl: avatarUrl(user) },
             lobby
         });
     }
@@ -1321,6 +1333,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             grants.clear();
             leases.clear();
             handles.clear();
+            avatars.clear();
             try { void opts.discord?.close(); } catch { /* ignore */ }
             for (const session of [...sessions.values()]) endSession(session, "server_shutdown");
             for (const ws of sockets.keys()) ws.terminate();

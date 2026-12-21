@@ -21,7 +21,7 @@ internal sealed class ViewerOverlayForm : Form
     private const double PointerInterpolationMs = 25.0;
     private const double MotionEpsilon = 0.0004;
     private const int SendIntervalMs = 38;
-    private const int VkLButton = 0x01;
+    private const int VkMButton = 0x04;
     private const int RingTailMs = 250;
 
     [DllImport("user32.dll")]
@@ -661,7 +661,7 @@ internal sealed class ViewerOverlayForm : Form
 
         if (!keyDown) _suspended = false;
         bool active = keyDown && inside && _ready && _canPoint && !_suspended && DiscordInForeground(pt);
-        bool mouseDown = (GetAsyncKeyState(VkLButton) & 0x8000) != 0;
+        bool mouseDown = (GetAsyncKeyState(VkMButton) & 0x8000) != 0;
         long now = Environment.TickCount64;
         bool changed = false;
 

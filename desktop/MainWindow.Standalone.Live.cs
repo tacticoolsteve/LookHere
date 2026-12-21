@@ -16,12 +16,19 @@ public partial class MainWindow
         try
         {
             // ---- Discord lobby ----
+            sAccountTitle!.Text = s.SignedIn ? s.AccountName : "Discord";
+            var avatarKey = s.AccountName + "|" + s.AccountAvatar;
+            if (avatarKey != sAvatarKey)
+            {
+                sAvatarKey = avatarKey;
+                sAccountAvatar!.Child = Avatar(s.AccountName, s.AccountAvatar);
+            }
             sAccount!.Text = !s.Configured ? "Discord lobbies not set up on this relay"
-                : s.SignedIn ? "Signed in as " + s.AccountName
+                : s.SignedIn ? "Discord connected"
                 : s.SigningIn ? "Waiting for your browser…"
                 : "Not signed in";
             sAccount.Text += "  ·  " + s.RelayStatus + (s.Configured ? s.BotReady ? "  ·  Bot online" : "  ·  Bot offline" : "");
-            sSignButton.Content = s.SignedIn ? "Sign out" : s.SigningIn ? "Signing in…" : "Sign in";
+            sSignButton.Content = s.SignedIn ? "Sign Out" : s.SigningIn ? "Signing in…" : "Sign In";
             sSignButton.IsEnabled = !s.SigningIn && (s.SignedIn || s.Configured);
             sLobbyText!.Text = s.LobbyText;
             sLobbyHint!.Text = s.LobbyHint;
@@ -73,11 +80,11 @@ public partial class MainWindow
 
             string hostButton;
             bool hostEnabled = true;
-            if (s.HostActive) hostButton = "Stop sharing";
-            else if (s.CanAutoHost && s.AutoHostPaused) hostButton = "Share again";
+            if (s.HostActive) hostButton = "Stop Sharing";
+            else if (s.CanAutoHost && s.AutoHostPaused) hostButton = "Share Again";
             else if (s.CanAutoHost && s.HostStatus == "error") hostButton = "Try sharing again";
             else if (s.CanAutoHost) { hostButton = "Starting…"; hostEnabled = false; }
-            else hostButton = "Share with lobby code";
+            else hostButton = "Share With Lobby Code";
             sHostButton.Content = hostButton;
             sHostButton.IsEnabled = hostEnabled;
             sManualShareButton!.Visibility = Shown(!s.HostActive && s.CanAutoHost);
@@ -94,6 +101,21 @@ public partial class MainWindow
                 : "";
             sViewers.Visibility = Shown(s.HostConnected);
             sClearPointersButton!.IsEnabled = s.HostConnected;
+            sHostDetail.Foreground = Ink(s.HostConnected ? "live" : "dim");
+            string incomingKey = string.Join("|", s.IncomingViewers.Select(v => v.Id + "=" + v.Name + "=" + v.AvatarUrl));
+            if (incomingKey != sIncomingKey || sIncoming!.Children.Count == 0)
+            {
+                sIncomingKey = incomingKey;
+                sIncoming!.Children.Clear();
+                if (s.IncomingViewers.Count == 0) sIncoming.Children.Add(Label("No Viewers Connected", 13, "dim"));
+                foreach (var viewer in s.IncomingViewers)
+                {
+                    var row = new DockPanel { Margin = new Thickness(0,3,0,3) };
+                    row.Children.Add(Avatar(viewer.Name, viewer.AvatarUrl));
+                    row.Children.Add(Label(viewer.Name, 14, "fg", true));
+                    sIncoming.Children.Add(row);
+                }
+            }
 
             // Share area
             sShareModeCombo!.SelectedIndex = s.ShareMode == "window" ? 1 : s.ShareMode == "region" ? 2 : 0;
@@ -110,7 +132,7 @@ public partial class MainWindow
             sShareRegionText!.Text = sharedRegion + "   (pick on monitor " + s.ShareMonitor + ")";
 
             // ---- Watch ----
-            string streamsKey = string.Join("|", s.OtherStreams.Select(x => x.UserId + "=" + x.Name + "=" + x.Handle))
+            string streamsKey = string.Join("|", s.OtherStreams.Select(x => x.UserId + "=" + x.Name + "=" + x.Handle + "=" + x.AvatarUrl + "=" + x.Ready))
                 + "#" + s.WatchMode + "#" + s.WatchingOwnerId + "#" + s.ViewerMode;
             if (streamsKey != sStreamsKey)
             {
@@ -162,16 +184,17 @@ public partial class MainWindow
                 watchText = s.WatchMode == "focus" && s.OtherStreams.Count > 0 ? "Enlarge a stream in Discord. If it stays unmatched, use a lobby code." : s.InLobby ? "Not watching." : "Join a voice channel or enter a lobby code.";
             }
             sWatchStatus!.Text = watchText;
+            sWatchStatus.Foreground = Ink(s.ViewerStatus == "watching" ? "live" : "dim");
             sWatchError!.Text = watchError;
             sWatchError.Visibility = Shown(watchError.Length > 0);
             sWatchButtonsRow!.Visibility = Shown(showStop || showRetry);
             sStopWatchButton!.Visibility = Shown(showStop);
-            sRetryWatchButton!.Content = showStop ? "Reconnect" : "Watch again";
+            sRetryWatchButton!.Content = showStop ? "Reconnect" : "Watch Again";
             sRetryWatchButton.Visibility = Shown(showRetry);
 
             sInviteUnlockRow!.Visibility = Shown(s.ViewerWatching && s.CodeRequired);
             sInviteHint!.Text = "This stream needs the host's invite code to point.";
-            sUnlockCodeButton!.Content = s.VerifyingCode ? "Checking…" : "Unlock pointing";
+            sUnlockCodeButton!.Content = s.VerifyingCode ? "Checking…" : "Unlock Pointing";
             sUnlockCodeButton.IsEnabled = !s.VerifyingCode;
 
             sWatchModeCombo!.SelectedIndex = s.WatchMode == "region" ? 2 : s.WatchMode == "monitor" ? 1 : 0;

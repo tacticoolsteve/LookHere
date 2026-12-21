@@ -6,7 +6,8 @@
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <AssemblyName>LookHere</AssemblyName>
-    <Version>0.4.2</Version>
+    <ApplicationIcon>../assets/logo.ico</ApplicationIcon>
+    <Version>0.4.3</Version>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
@@ -14,6 +15,7 @@
     <DebugType>none</DebugType>
   </PropertyGroup>
   <ItemGroup>
+    <Resource Include="../assets/logo.ico" Link="logo.ico" />
     <ProjectReference Include="../overlay/LookHereOverlay/LookHereOverlay.csproj" />
     <EmbeddedResource Include="../plugin/production.json" LogicalName="production.json"/>
   </ItemGroup>

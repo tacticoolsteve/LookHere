@@ -20,6 +20,7 @@ DisableProgramGroupPage=yes
 WizardStyle=modern
 OutputDir=..\release\assets
 OutputBaseFilename=LookHere-Setup
+SetupIconFile=..\assets\logo.ico
 Compression=lzma2/fast
 SolidCompression=yes
 UninstallDisplayIcon={app}\LookHere.exe
