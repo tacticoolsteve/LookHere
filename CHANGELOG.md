@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.3
+
+- Record a keyboard key or mouse button for Hold To Point, Ping and Draw in Settings. Use separate bindings or share one button for Ping and Draw. Turn on Ping And Draw Without Holding Point to use either action on its own.
+
 ## 0.6.2
 
 - Watch A Stream and Incoming Pointers now show the same Discord name in voice channels. LookHere uses the server nickname when available, then the global display name, then the username. Hover over a stream name to see the account handle.

@@ -132,6 +132,9 @@ internal sealed partial class StandaloneManager
                 ["area"] = WatchArea().ToJson(),
                 ["focusWindow"] = _watchMode != "region" ? _focus?.Hwnd : null,
                 ["hotkeyVk"] = Standalone.VirtualKey(hotkey),
+                ["pingVk"] = Standalone.VirtualKey(options["pingKey"]?.ToString() ?? "VK:4"),
+                ["drawVk"] = Standalone.VirtualKey(options["drawKey"]?.ToString() ?? "VK:4"),
+                ["independentActions"] = OptionBool(options, "independentActions", false),
                 ["requireDiscordFocus"] = true
             };
         }

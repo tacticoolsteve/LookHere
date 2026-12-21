@@ -1,5 +1,3 @@
-LookHere 0.6.2 for Windows x64
+LookHere 0.6.3 for Windows x64
 
-Watch A Stream and Incoming Pointers now show the same Discord name in voice channels. LookHere uses the server nickname when available, then the global display name, then the username. Hover over a stream name to see the account handle.
-
-LookHere reuses session keys and checks for departed streamers when the roster changes, reducing repeated work while watching or sharing.
+Record a keyboard key or mouse button for Hold To Point, Ping and Draw in Settings. Use separate bindings or share one button for Ping and Draw. Turn on Ping And Draw Without Holding Point to use either action on its own.

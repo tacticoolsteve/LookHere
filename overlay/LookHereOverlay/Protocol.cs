@@ -125,6 +125,9 @@ internal sealed class StartupPayload
             Area = area,
             Aspect = aspect,
             HotkeyVk = hotkey,
+            PingVk = el.TryGetProperty("pingVk", out var p) && p.TryGetInt32(out int ping) && ping is > 0 and < 255 ? ping : 4,
+            DrawVk = el.TryGetProperty("drawVk", out var d) && d.TryGetInt32(out int draw) && draw is > 0 and < 255 ? draw : 4,
+            IndependentActions = el.TryGetProperty("independentActions", out var independent) && independent.ValueKind == JsonValueKind.True,
             CursorColor = el.TryGetProperty("cursorColor", out var color) && color.ValueKind == JsonValueKind.String ? color.GetString() : null,
             FocusWindow = el.TryGetProperty("focusWindow", out var handle) && handle.ValueKind == JsonValueKind.Number ? handle.GetInt64() : 0,
             RequireDiscordFocus = requireFocus
@@ -148,6 +151,9 @@ internal sealed class ViewerLayer
     public Rectangle Area { get; init; }
     public double? Aspect { get; init; }
     public string? CursorColor { get; init; }
+    public int PingVk { get; init; } = 4;
+    public int DrawVk { get; init; } = 4;
+    public bool IndependentActions { get; init; }
     public int HotkeyVk { get; init; } = 0xA0;
     public long FocusWindow { get; init; }
     public bool RequireDiscordFocus { get; init; } = true;

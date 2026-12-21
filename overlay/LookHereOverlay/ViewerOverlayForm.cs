@@ -22,7 +22,7 @@ internal sealed class ViewerOverlayForm : Form
     private const double MotionEpsilon = 0.0004;
     private const int SendIntervalMs = 38;
     private const int DrawIntervalMs = 32;
-    private const int VkMButton = 0x04;
+
     private const int RingTailMs = 250;
 
     [DllImport("user32.dll")]
@@ -735,19 +735,21 @@ internal sealed class ViewerOverlayForm : Form
         double nx = 0, ny = 0;
         bool inside = GetCursorPos(out var pt) && CaptureArea.TryNormalize(_bounds, pt.X, pt.Y, out nx, out ny);
 
-        if (!keyDown) _suspended = false;
-        bool active = keyDown && inside && _ready && _canPoint && !_suspended && DiscordInForeground(pt);
-        bool mouseDown = (GetAsyncKeyState(VkMButton) & 0x8000) != 0;
-        bool drawingEnabled = _payload.Drawing && _relayDrawing;
+        bool shared = _viewer.PingVk == _viewer.DrawVk;
+        bool ping = (GetAsyncKeyState(_viewer.PingVk) & 0x8000) != 0;
+        bool draw = shared ? ping : (GetAsyncKeyState(_viewer.DrawVk) & 0x8000) != 0;
+        if (!keyDown && !ping && !draw) _suspended = false;
+        bool allowed = inside && _ready && _canPoint && !_suspended &&
+            (keyDown || (_viewer.IndependentActions && (ping || draw || _shown))) && DiscordInForeground(pt);
         long now = Environment.TickCount64;
         bool changed = false;
-        DrawPressResult gesture = _press.Update(drawingEnabled, mouseDown, _shown, active, now);
+        var (active, pingPending, gesture) = _press.Bindings(allowed, keyDown, _viewer.IndependentActions,
+            shared, _payload.Drawing && _relayDrawing, ping, draw, now);
 
         if (active)
         {
             double x = Math.Round(nx * 10000) / 10000;
             double y = Math.Round(ny * 10000) / 10000;
-            bool pingPending = gesture == DrawPressResult.Ping;
 
             if (gesture == DrawPressResult.StartStroke)
             {

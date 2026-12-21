@@ -54,7 +54,7 @@ static class Test
         var release = Release.Parse(File.ReadAllBytes("release/assets/manifest.json"));
         var appBytes = File.ReadAllBytes("release/bundle/LookHere.exe");
         Updates.Verify(appBytes, release.Components["launcher"].Sha256);
-        Assert(Updates.Names.Count == 1 && release.Version == "0.6.2"
+        Assert(Updates.Names.Count == 1 && release.Version == "0.6.3"
             && Directory.GetFiles("release/bundle").Length == 1, "one app, no plugin or separate overlay");
         appBytes[0] ^= 1;
         try { Updates.Verify(appBytes, release.Components["launcher"].Sha256); throw new Exception("Bad hash accepted"); }
@@ -210,10 +210,10 @@ static class Test
             && Standalone.InstructionText(null, false) == "Hold Left Shift To Point · Middle Click To Ping", "drawing instruction text reflects the hotkey and setting");
         Assert(UpdateCard.For(false, false, null) == new UpdateCardContent("Check For Updates", null, true, false)
             && UpdateCard.For(true, false, null) == new UpdateCardContent("Checking For Updates...", null, false, false)
-            && UpdateCard.For(true, true, "0.6.2") == new UpdateCardContent("Checking For Updates...", null, false, false)
-            && UpdateCard.For(false, true, "0.6.2") == new UpdateCardContent("Update Now", "v0.6.2", false, true)
+            && UpdateCard.For(true, true, "0.6.3") == new UpdateCardContent("Checking For Updates...", null, false, false)
+            && UpdateCard.For(false, true, "0.6.3") == new UpdateCardContent("Update Now", "v0.6.3", false, true)
             && UpdateCard.For(false, true, null) == new UpdateCardContent("Check For Updates", null, true, false)
-            && UpdateCard.For(false, false, "0.6.2") == new UpdateCardContent("Check For Updates", null, true, false), "update card states");
+            && UpdateCard.For(false, false, "0.6.3") == new UpdateCardContent("Check For Updates", null, true, false), "update card states");
         var trails = new DrawingState();
         var trailColor = Color.FromArgb(0x25, 0xD9, 0xBE);
         trails.Add("a:1", "a", trailColor, 0.25, 0.5, 1000);
@@ -231,6 +231,18 @@ static class Test
         Assert(trails.PointCount == 160, "drawing stroke point count is bounded");
         for (int i = 0; i < 300; i++) trails.Add("s" + i, "d", trailColor, i / 1000.0, 0.25, 7000 + i);
         Assert(trails.PointCount <= 2048, "drawing memory is bounded across many strokes");
+        Assert(Standalone.VirtualKey("VK:5") == 5 && Standalone.DisplayHotkey("VK:5") == "Mouse 4", "recorded side button");
+        var custom = new DrawPress();
+        Assert(!custom.Bindings(true,false,false,false,true,true,false,0).Active, "point required by default");
+        custom.Bindings(true,false,true,false,true,false,false,10);
+        Assert(custom.Bindings(true,false,true,false,true,true,false,20).Ping &&
+            !custom.Bindings(true,false,true,false,true,true,false,30).Ping, "independent ping once per press");
+        Assert(custom.Bindings(true,false,true,false,true,false,true,40).Gesture == DrawPressResult.StartStroke, "dedicated draw starts immediately");
+        Assert(!custom.Bindings(false,false,true,false,true,false,true,50).Active && !custom.Holding, "focus loss cancels stroke");
+        custom.Bindings(true,false,true,true,true,false,false,60);
+        custom.Bindings(true,false,true,true,true,true,true,70);
+        Assert(custom.Bindings(true,false,true,true,true,false,false,100).Ping &&
+            !custom.Bindings(true,false,true,true,true,false,false,110).Active, "shared independent tap pings then hides");
         var press = new DrawPress();
         Assert(press.Update(true, true, false, true, 1000) == DrawPressResult.None, "drawing press waits for hold or release");
         Assert(press.Update(true, false, true, true, 1100) == DrawPressResult.Ping && !press.Holding, "short middle-click release pings instead of drawing");

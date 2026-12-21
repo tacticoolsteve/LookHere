@@ -130,6 +130,7 @@ internal static class Standalone
     /// <summary>Maps a KeyboardEvent.code style setting to a Windows virtual-key code for GetAsyncKeyState.</summary>
     public static int VirtualKey(string? code)
     {
+        if (code?.StartsWith("VK:") == true && int.TryParse(code.AsSpan(3), out int vk) && vk is > 0 and < 255) return vk;
         switch (code)
         {
             case "ShiftLeft": return 0xA0;
@@ -166,6 +167,16 @@ internal static class Standalone
     public static string DisplayHotkey(string? code)
     {
         if (string.IsNullOrEmpty(code)) return "Left Shift";
+        if (code.StartsWith("VK:"))
+        {
+            int vk = VirtualKey(code);
+            return vk switch {
+                1 => "Left Mouse", 2 => "Right Mouse", 4 => "Middle Mouse", 5 => "Mouse 4", 6 => "Mouse 5",
+                160 => "Left Shift", 161 => "Right Shift", 162 => "Left Ctrl", 163 => "Right Ctrl",
+                164 => "Left Alt", 165 => "Right Alt", >= 48 and <= 57 => ((char)vk).ToString(),
+                _ => ((System.Windows.Forms.Keys)vk).ToString()
+            };
+        }
         switch (code)
         {
             case "ShiftLeft": return "Left Shift";
@@ -195,10 +206,13 @@ internal static class Standalone
     }
 
     /// <summary>Instruction line under the Streams page. Reflects the hotkey and the drawing setting.</summary>
-    public static string InstructionText(string? hotkeyCode, bool drawing)
+    public static string InstructionText(string? hotkeyCode, bool drawing, string ping = "VK:4", string draw = "VK:4", bool independent = false)
     {
-        return "Hold " + DisplayHotkey(hotkeyCode) + " To Point · "
-            + (drawing ? "Middle Click To Ping Or Hold To Draw" : "Middle Click To Ping");
+        string action = VirtualKey(ping) == 4 ? "Middle Click" : DisplayHotkey(ping);
+        string suffix = !drawing ? "" : VirtualKey(ping) == VirtualKey(draw)
+            ? " Or Hold To Draw" : " · Hold " + DisplayHotkey(draw) + " To Draw";
+        return "Hold " + DisplayHotkey(hotkeyCode) + " To Point · " + action + " To Ping" + suffix
+            + (independent ? " (No Point Key Needed)" : "");
     }
 
     public static string NewPkceVerifier() => Base64Url(RandomNumberGenerator.GetBytes(64));

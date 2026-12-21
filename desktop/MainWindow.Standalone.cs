@@ -378,7 +378,9 @@ public partial class MainWindow
         Body.Children.Add(grid);
         Arrange();
         var footer = Card();
-        footer.Children.Add(Label(Standalone.InstructionText(savedOptions["holdHotkey"]?.ToString(), savedOptions["drawing"]?.GetValue<bool>() ?? true), 13, "dim"));
+        footer.Children.Add(Label(Standalone.InstructionText(savedOptions["holdHotkey"]?.ToString(), savedOptions["drawing"]?.GetValue<bool>() ?? true,
+            savedOptions["pingKey"]?.ToString() ?? "VK:4", savedOptions["drawKey"]?.ToString() ?? "VK:4",
+            savedOptions["independentActions"]?.GetValue<bool>() ?? false), 13, "dim"));
         sUpdating = false;
         ApplyStandalone(snap);
     }

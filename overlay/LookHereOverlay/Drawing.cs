@@ -167,6 +167,34 @@ internal enum DrawPressResult { None, Ping, StartStroke, StopStroke }
 /// </summary>
 internal sealed class DrawPress
 {
+    private bool _pingDown, _drawDown, _armed;
+
+    public (bool Active, bool Ping, DrawPressResult Gesture) Bindings(bool allowed, bool point, bool independent,
+        bool shared, bool drawing, bool ping, bool draw, long now)
+    {
+        bool pingEdge = ping && !_pingDown;
+        bool drawEdge = draw && !_drawDown;
+        _pingDown = ping;
+        _drawDown = draw;
+        bool eligible = allowed && (point || independent);
+        if (!eligible || !drawing) _armed = false;
+        else if (drawEdge) _armed = true;
+        // Keep a shared tap active through its release tick so the ping is sent before hiding.
+        bool active = eligible && (point || pingEdge || _armed);
+        DrawPressResult gesture;
+        if (shared)
+            gesture = Update(drawing, drawing ? _armed && draw : pingEdge, true, active, now);
+        else
+        {
+            bool held = active && _armed && draw;
+            gesture = held == _holding ? DrawPressResult.None :
+                held ? DrawPressResult.StartStroke : DrawPressResult.StopStroke;
+            _holding = held;
+        }
+        if (!draw) _armed = false;
+        return (active, active && (shared ? gesture == DrawPressResult.Ping : pingEdge), gesture);
+    }
+
     public const int HoldMs = 180;
     private bool _down;
     private bool _pending;

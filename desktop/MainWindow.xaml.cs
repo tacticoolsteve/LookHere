@@ -302,19 +302,64 @@ public partial class MainWindow : Window
             RefreshSave();
         }
 
-        string HoldDetail() => (options["drawing"]?.GetValue<bool>() ?? true)
-            ? "Hold this key over the video. Middle-click to ping or hold to draw."
-            : "Hold this key over the video. Middle-click to ping.";
-        string[] keys = ["ShiftLeft", "ShiftRight", "Backquote", "ControlLeft", "AltLeft", "Space", "KeyP", "KeyQ", "KeyX"];
-        var hotkey = options["holdHotkey"]?.ToString() ?? "ShiftLeft";
-        if (!keys.Contains(hotkey)) keys = [hotkey, .. keys];
-        var holdDetail = Row(box, "Hold To Point", HoldDetail(),
-            Choice(keys.Select(k => Standalone.DisplayHotkey(k)).ToArray(), Array.IndexOf(keys, hotkey), i => Set("holdHotkey", keys[i], "ShiftLeft")));
-        Toggle(box, "Enable Drawing", options["drawing"]?.GetValue<bool>() ?? true, b =>
+        void Recorder(string title, string field, string fallback, string detail)
         {
-            Set("drawing", b, true);
-            holdDetail.Text = HoldDetail();
-        });
+            string Current() => options[field]?.ToString() ?? fallback;
+            var button = ActionButton(Standalone.DisplayHotkey(Current()), () => { });
+            var hint = Row(box, title, detail, button);
+            void Stop()
+            {
+                hint.Text = detail;
+                PreviewKeyDown -= KeyPressed;
+                PreviewMouseDown -= MousePressed;
+                Deactivated -= Cancel;
+                button.Content = Standalone.DisplayHotkey(Current());
+            }
+            void Cancel(object? sender, EventArgs e) => Stop();
+            void Record(int vk)
+            {
+                Stop();
+                if (vk == 27 || vk <= 0 || vk >= 255) return;
+                bool conflict = field == "holdHotkey"
+                    ? new[] { "pingKey", "drawKey" }.Any(k => Standalone.VirtualKey(options[k]?.ToString() ?? "VK:4") == vk)
+                    : Standalone.VirtualKey(options["holdHotkey"]?.ToString()) == vk;
+                if (conflict) { hint.Text = "Point needs a different binding from Ping and Draw."; return; }
+                var original = savedOptions[field]?.ToString() ?? fallback;
+                Set(field, Standalone.VirtualKey(original) == vk ? original : "VK:" + vk, fallback);
+                button.Content = Standalone.DisplayHotkey(Current());
+                hint.Text = detail;
+            }
+            void KeyPressed(object sender, System.Windows.Input.KeyEventArgs e)
+            {
+                e.Handled = true;
+                if (!e.IsRepeat) Record(System.Windows.Input.KeyInterop.VirtualKeyFromKey(
+                    e.Key == System.Windows.Input.Key.System ? e.SystemKey : e.Key));
+            }
+            void MousePressed(object sender, System.Windows.Input.MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                Record(e.ChangedButton switch {
+                    System.Windows.Input.MouseButton.Left => 1, System.Windows.Input.MouseButton.Right => 2,
+                    System.Windows.Input.MouseButton.Middle => 4, System.Windows.Input.MouseButton.XButton1 => 5, _ => 6 });
+            }
+            button.Click += (_, _) =>
+            {
+                button.Focus();
+                button.Content = "Press A Key...";
+                hint.Text = "Press a key or mouse button. Esc cancels.";
+                PreviewKeyDown += KeyPressed;
+                PreviewMouseDown += MousePressed;
+                Deactivated += Cancel;
+            };
+            button.Unloaded += (_, _) => Stop();
+            button.LostKeyboardFocus += (_, _) => Stop();
+        }
+        Recorder("Hold To Point", "holdHotkey", "ShiftLeft", "Select a binding to record a key or mouse button.");
+        Recorder("Ping", "pingKey", "VK:4", "Tap to ping.");
+        Recorder("Draw", "drawKey", "VK:4", "Hold to draw. You can share this binding with Ping.");
+        Toggle(box, "Ping And Draw Without Holding Point", options["independentActions"]?.GetValue<bool>() ?? false,
+            b => Set("independentActions", b, false));
+        Toggle(box, "Enable Drawing", options["drawing"]?.GetValue<bool>() ?? true, b => Set("drawing", b, true));
         double[] scales = [.75, 1, 1.25, 1.5, 2];
         Row(box, "Pointer Size", "", Choice(["75%", "100%", "125%", "150%", "200%"], Array.IndexOf(scales, options["scale"]?.GetValue<double>() ?? 1), i => Set("scale", scales[i], 1.0)));
         Toggle(box, "Show Viewer Names", options["showNames"]?.GetValue<bool>() ?? true, b => Set("showNames", b, true));
