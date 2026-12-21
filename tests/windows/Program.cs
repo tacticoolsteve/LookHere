@@ -54,7 +54,7 @@ static class Test
         var release = Release.Parse(File.ReadAllBytes("release/assets/manifest.json"));
         var appBytes = File.ReadAllBytes("release/bundle/LookHere.exe");
         Updates.Verify(appBytes, release.Components["launcher"].Sha256);
-        Assert(Updates.Names.Count == 1 && release.Version == "0.6.0"
+        Assert(Updates.Names.Count == 1 && release.Version == "0.6.1"
             && Directory.GetFiles("release/bundle").Length == 1, "one app, no plugin or separate overlay");
         appBytes[0] ^= 1;
         try { Updates.Verify(appBytes, release.Components["launcher"].Sha256); throw new Exception("Bad hash accepted"); }
@@ -210,10 +210,10 @@ static class Test
             && Standalone.InstructionText(null, false) == "Hold Left Shift To Point · Middle Click To Ping", "drawing instruction text reflects the hotkey and setting");
         Assert(UpdateCard.For(false, false, null) == new UpdateCardContent("Check For Updates", null, true, false)
             && UpdateCard.For(true, false, null) == new UpdateCardContent("Checking For Updates...", null, false, false)
-            && UpdateCard.For(true, true, "0.6.0") == new UpdateCardContent("Checking For Updates...", null, false, false)
-            && UpdateCard.For(false, true, "0.6.0") == new UpdateCardContent("Update Now", "v0.6.0", false, true)
+            && UpdateCard.For(true, true, "0.6.1") == new UpdateCardContent("Checking For Updates...", null, false, false)
+            && UpdateCard.For(false, true, "0.6.1") == new UpdateCardContent("Update Now", "v0.6.1", false, true)
             && UpdateCard.For(false, true, null) == new UpdateCardContent("Check For Updates", null, true, false)
-            && UpdateCard.For(false, false, "0.6.0") == new UpdateCardContent("Check For Updates", null, true, false), "update card states");
+            && UpdateCard.For(false, false, "0.6.1") == new UpdateCardContent("Check For Updates", null, true, false), "update card states");
         var trails = new DrawingState();
         var trailColor = Color.FromArgb(0x25, 0xD9, 0xBE);
         trails.Add("a:1", "a", trailColor, 0.25, 0.5, 1000);
@@ -245,6 +245,40 @@ static class Test
         Assert(press.Update(true, true, true, true, 4000) == DrawPressResult.None, "hold pending before hotkey loss");
         Assert(press.Update(true, true, true, true, 4200) == DrawPressResult.StartStroke, "hold starts a stroke before hotkey loss");
         Assert(press.Update(true, true, true, false, 4250) == DrawPressResult.StopStroke && !press.Holding, "losing the hotkey stops drawing");
+        using (var bitmap = new Bitmap(240, 120, System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
+        using (var canvas = Graphics.FromImage(bitmap))
+        {
+            canvas.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            canvas.Clear(Color.Transparent);
+            var dot = new List<TrailPoint> { new TrailPoint { X = 0.5, Y = 0.5, AtMs = 1000 } };
+            Glyphs.DrawTrail(canvas, dot, trailColor, 1000, 1f, 240, 120);
+            Assert(bitmap.GetPixel(120, 60).A == 0, "a single drawing point leaves no dot");
+            var line = new List<TrailPoint>();
+            foreach (double x in new[] { 0.1, 0.3, 0.5, 0.7, 0.9 }) line.Add(new TrailPoint { X = x, Y = 0.5, AtMs = 1000 });
+            Glyphs.DrawTrail(canvas, line, trailColor, 1000, 1f, 240, 120);
+            int mid = bitmap.GetPixel(48, 60).A, joint = bitmap.GetPixel(72, 60).A, center = bitmap.GetPixel(120, 60).A;
+            int joint2 = bitmap.GetPixel(168, 60).A, off = bitmap.GetPixel(120, 40).A;
+            Assert(mid >= 230 && center >= 230 && Math.Abs(mid - joint) <= 8 && Math.Abs(center - joint2) <= 8 && off <= 4,
+                "drawing joins form one smooth line without darker dots");
+            canvas.Clear(Color.Transparent);
+            var circle = new List<TrailPoint>();
+            for (int i = 0; i < 6; i++)
+            {
+                double angle = i * Math.PI / 3;
+                circle.Add(new TrailPoint { X = 0.5 + (40.0 / 240.0) * Math.Cos(angle), Y = 0.5 + (40.0 / 120.0) * Math.Sin(angle), AtMs = 1000 });
+            }
+            Glyphs.DrawTrail(canvas, circle, trailColor, 1000, 1f, 240, 120);
+            Assert(bitmap.GetPixel(120, 20).A >= 180, "sparse points draw a curved arc instead of straight chords");
+            canvas.Clear(Color.Transparent);
+            var fade = new List<TrailPoint>
+            {
+                new TrailPoint { X = 0.25, Y = 0.5, AtMs = 1000 },
+                new TrailPoint { X = 0.75, Y = 0.5, AtMs = 3200 }
+            };
+            Glyphs.DrawTrail(canvas, fade, trailColor, 3200, 1f, 240, 120);
+            int olderAlpha = bitmap.GetPixel(60, 60).A, newerAlpha = bitmap.GetPixel(180, 60).A;
+            Assert(newerAlpha >= 180 && olderAlpha > 10 && olderAlpha < newerAlpha / 2, "older parts of a stroke fade before newer parts");
+        }
         Directory.Delete(temp, true);
     }
 }

@@ -136,65 +136,128 @@ internal static class Glyphs
         }
     }
 
+    /// <summary>One sampled point on the smoothed stroke curve with its remaining life (0..1).</summary>
+    private struct TrailSample
+    {
+        public float X;
+        public float Y;
+        public float Life;
+    }
+
+    private static float CatmullRom(float a0, float a1, float a2, float a3, float t0, float t1, float t2, float t3, float t)
+    {
+        float first = a0 + (a1 - a0) * ((t - t0) / (t1 - t0));
+        float second = a1 + (a2 - a1) * ((t - t1) / (t2 - t1));
+        float third = a2 + (a3 - a2) * ((t - t2) / (t3 - t2));
+        float b1 = first + (second - first) * ((t - t0) / (t2 - t0));
+        float b2 = second + (third - second) * ((t - t1) / (t3 - t1));
+        return b1 + (b2 - b1) * ((t - t1) / (t2 - t1));
+    }
+
+    private static int TrailBand(float life, int bands) => Math.Clamp((int)(life * bands), 0, bands - 1);
+
     /// <summary>
-    /// Draws one temporary drawing stroke: connected rounded segments in the viewer's cursor color.
-    /// Every segment fades over TrailFadeMs from its own creation time, so older segments disappear first.
+    /// Draws one temporary drawing stroke as a smooth Catmull-Rom curve in the viewer's cursor color.
+    /// Points fade over TrailFadeMs from creation time so older parts disappear first. Each fade band
+    /// is a single continuous path with flat joins, so there are no overlapping caps or bead dots.
     /// </summary>
     public static void DrawTrail(Graphics graphics, IReadOnlyList<TrailPoint> points, Color color, long nowMs, float scale, int width, int height)
     {
-        if (points.Count == 0) return;
+        if (points.Count < 2) return;
+        int first = 0;
+        while (first < points.Count && nowMs - points[first].AtMs >= TrailFadeMs) first++;
+        int lastPoint = points.Count - 1;
+        if (lastPoint - first < 1) return;
+
         float unit = Math.Clamp(scale, 0.6f, 2.6f);
         float baseWidth = 7f * unit;
-        if (points.Count == 1)
+        var samples = new List<TrailSample>((lastPoint - first) * 8 + 1);
+        for (int i = first; i < lastPoint; i++)
         {
-            long age = nowMs - points[0].AtMs;
-            if (age < 0 || age >= TrailFadeMs) return;
-            float life = 1f - age / (float)TrailFadeMs;
-            float smooth = life * life * (3f - 2f * life);
-            float radius = Math.Max(1.5f, baseWidth * 0.5f * (0.35f + 0.65f * life));
-            float cx = CaptureArea.Pixel(points[0].X, width);
-            float cy = CaptureArea.Pixel(points[0].Y, height);
-            using var glowBrush = new SolidBrush(Color.FromArgb((int)(52 * smooth), color));
-            graphics.FillEllipse(glowBrush, cx - radius * 1.8f, cy - radius * 1.8f, radius * 3.6f, radius * 3.6f);
-            using var dotBrush = new SolidBrush(Color.FromArgb((int)(235 * smooth), color));
-            graphics.FillEllipse(dotBrush, cx - radius, cy - radius, radius * 2f, radius * 2f);
-            return;
+            int i0 = Math.Max(first, i - 1);
+            int i1 = i;
+            int i2 = i + 1;
+            int i3 = Math.Min(lastPoint, i + 2);
+            float x0 = CaptureArea.Pixel(points[i0].X, width);
+            float y0 = CaptureArea.Pixel(points[i0].Y, height);
+            float x1 = CaptureArea.Pixel(points[i1].X, width);
+            float y1 = CaptureArea.Pixel(points[i1].Y, height);
+            float x2 = CaptureArea.Pixel(points[i2].X, width);
+            float y2 = CaptureArea.Pixel(points[i2].Y, height);
+            float x3 = CaptureArea.Pixel(points[i3].X, width);
+            float y3 = CaptureArea.Pixel(points[i3].Y, height);
+            float chord = MathF.Sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1));
+            if (chord < 0.01f) continue;
+
+            // Centripetal Catmull-Rom smoothly rounds corners and circles without overshoot loops.
+            float k01 = MathF.Sqrt(MathF.Max(MathF.Sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)), 0.0001f));
+            float k12 = MathF.Sqrt(chord);
+            float k23 = MathF.Sqrt(MathF.Max(MathF.Sqrt((x3 - x2) * (x3 - x2) + (y3 - y2) * (y3 - y2)), 0.0001f));
+            float t0 = 0f;
+            float t1 = k01;
+            float t2 = t1 + k12;
+            float t3 = t2 + k23;
+            int steps = Math.Clamp((int)MathF.Ceiling(chord / (5f * unit)), 2, 12);
+            long at1 = points[i1].AtMs;
+            long at2 = points[i2].AtMs;
+            for (int s = 0; s < steps; s++)
+            {
+                float fraction = s / (float)steps;
+                float t = t1 + k12 * fraction;
+                long age = (nowMs - at1) + (long)((at2 - at1) * fraction);
+                samples.Add(new TrailSample
+                {
+                    X = CatmullRom(x0, x1, x2, x3, t0, t1, t2, t3, t),
+                    Y = CatmullRom(y0, y1, y2, y3, t0, t1, t2, t3, t),
+                    Life = Math.Clamp(1f - age / (float)TrailFadeMs, 0f, 1f)
+                });
+            }
         }
+        samples.Add(new TrailSample
+        {
+            X = CaptureArea.Pixel(points[lastPoint].X, width),
+            Y = CaptureArea.Pixel(points[lastPoint].Y, height),
+            Life = Math.Clamp(1f - (nowMs - points[lastPoint].AtMs) / (float)TrailFadeMs, 0f, 1f)
+        });
+        if (samples.Count < 2) return;
+
+        const int Bands = 16;
         using var glowPen = new Pen(color, 1f)
         {
-            StartCap = LineCap.Round,
-            EndCap = LineCap.Round,
-            LineJoin = LineJoin.Round
+            LineJoin = LineJoin.Round,
+            StartCap = LineCap.Flat,
+            EndCap = LineCap.Flat
         };
         using var corePen = new Pen(color, 1f)
         {
-            StartCap = LineCap.Round,
-            EndCap = LineCap.Round,
-            LineJoin = LineJoin.Round
+            LineJoin = LineJoin.Round,
+            StartCap = LineCap.Flat,
+            EndCap = LineCap.Flat
         };
-        for (int i = 1; i < points.Count; i++)
+        int index = 1;
+        while (index < samples.Count)
         {
-            long agePrev = nowMs - points[i - 1].AtMs;
-            long age = nowMs - points[i].AtMs;
-            if (age < 0 || age >= TrailFadeMs) continue;
-            // Use the older endpoint for the fade so a segment is already transparent when that point is pruned.
-            float lifePrev = Math.Clamp(1f - agePrev / (float)TrailFadeMs, 0f, 1f);
-            float life = 1f - age / (float)TrailFadeMs;
-            float fadeLife = Math.Min(lifePrev, life);
-            float smooth = fadeLife * fadeLife * (3f - 2f * fadeLife);
-            if (smooth <= 0.001f) continue;
-            float x1 = CaptureArea.Pixel(points[i - 1].X, width);
-            float y1 = CaptureArea.Pixel(points[i - 1].Y, height);
-            float x2 = CaptureArea.Pixel(points[i].X, width);
-            float y2 = CaptureArea.Pixel(points[i].Y, height);
-            if (Math.Abs(x1 - x2) < 0.01f && Math.Abs(y1 - y2) < 0.01f) continue;
-            float w = Math.Max(1.2f, baseWidth * (0.35f + 0.65f * life));
-            glowPen.Color = Color.FromArgb((int)(50 * smooth), color);
+            int band = TrailBand(samples[index].Life, Bands);
+            int start = index - 1;
+            int end = index;
+            while (end + 1 < samples.Count && TrailBand(samples[end + 1].Life, Bands) == band) end++;
+            float life = (band + 0.5f) / Bands;
+            bool roundStart = start == 0;
+            bool roundEnd = end == samples.Count - 1;
+            float w = Math.Max(1.2f, baseWidth * (0.4f + 0.6f * life));
+            glowPen.StartCap = corePen.StartCap = roundStart ? LineCap.Round : LineCap.Flat;
+            glowPen.EndCap = corePen.EndCap = roundEnd ? LineCap.Round : LineCap.Flat;
+            glowPen.Color = Color.FromArgb((int)(50f * life), color);
             glowPen.Width = w * 1.85f + 2f * unit;
-            graphics.DrawLine(glowPen, x1, y1, x2, y2);
-            corePen.Color = Color.FromArgb((int)(240 * smooth), color);
+            corePen.Color = Color.FromArgb((int)(240f * life), color);
             corePen.Width = w;
-            graphics.DrawLine(corePen, x1, y1, x2, y2);
+            var bandPoints = new PointF[end - start + 1];
+            for (int k = start; k <= end; k++) bandPoints[k - start] = new PointF(samples[k].X, samples[k].Y);
+            using var path = new GraphicsPath();
+            path.AddLines(bandPoints);
+            graphics.DrawPath(glowPen, path);
+            graphics.DrawPath(corePen, path);
+            index = end + 1;
         }
     }
 

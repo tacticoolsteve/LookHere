@@ -1,5 +1,15 @@
 # LookHere validation
 
+## 0.6.1 on Windows x64
+
+- Stroke rendering now uses one centripetal Catmull-Rom curve per stroke, sampled along each input segment and drawn in 16 fade bands as continuous paths with flat joins. The per-segment round caps and single-point dots are gone.
+- `npm run test:windows`: passes, including four new pixel tests: a single drawing point leaves no dot, joints in a multi-point line keep the same opacity with no darker beads, sparse circle points draw a curved arc instead of straight chords, and older parts of a stroke fade before newer parts. Existing drawing, tap-versus-hold, payload, update card, overlay and geometry tests pass.
+- `npm --prefix server test`: 24/24 pass. `npm run test:standalone`: passes. `scripts/package.ps1 -TestSetup`: passes, including the isolated installer fixture and file digests for manifest 0.6.1. Release builds have 0 warnings.
+- A rendered sample (a fading circle and a curved stroke) was inspected as a PNG: smooth curves, rounded newest tip, gradual fade, no visible dots or band edges.
+- Three benchmark runs on 0.6.1: median idle CPU 0%, idle working set 53.57 MiB, moving pointer CPU 9.56%, drawing CPU 29.81% (runs 10.13%, 29.81%, 34.58%), fade tail 23.21% (0%, 23.22%, 23.21%), drawing working set 71.51 MiB. Pointer traffic is unchanged (5,345 bytes, 125 frames); drawing traffic is 4,915 bytes, 75 frames. CPU readings vary widely with machine load, so treat CPU figures as indicative.
+- Relay protocol version stays 1. The 0.6.1 relay has no protocol changes.
+- Not verified: live drawing on a real Discord stream from two PCs. Visual check used a synthetic offline image.
+
 ## 0.6.0 on Windows x64
 
 ### Automated checks run

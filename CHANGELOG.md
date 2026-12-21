@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1
+
+- Draw each stroke as one smooth curve instead of separate rounded line segments. Circles and corners look clean, with no dots or beads at joints.
+
 ## 0.6.0
 
 - Draw temporary cursor trails by holding the middle mouse button while pointing. Strokes use your cursor color and fade over about three seconds.
