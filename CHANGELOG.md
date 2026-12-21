@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- Honor automatic updates when reopening LookHere, enabling the setting and checking manually. Retry a failed background network check once.
+
 ## 0.5.0
 
 - Select multiple friends in Whole Monitor mode and switch by enlarging their Discord video.

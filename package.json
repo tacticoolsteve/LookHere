@@ -1,8 +1,8 @@
 {
   "name": "lookhere",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
-  "description": "LookHere 0.5.0 - Stop explaining. Start pointing. A standalone Windows companion for Discord streams, with an integrated pointer overlay.",
+  "description": "LookHere 0.5.1 - Stop explaining. Start pointing. A standalone Windows companion for Discord streams, with an integrated pointer overlay.",
   "license": "MIT",
   "type": "module",
   "engines": {

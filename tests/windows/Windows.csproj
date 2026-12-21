@@ -4,7 +4,7 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
-    <Version>0.5.0</Version>
+    <Version>0.5.1</Version>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../desktop/Install.cs;../../desktop/Updates.cs;../../desktop/Relay.cs;../../desktop/StandaloneCore.cs;../../desktop/Windows.cs;../../desktop/RelayApi.cs;../../desktop/DiscordAuth.cs;../../desktop/StandaloneManager.cs;../../desktop/StandaloneManager.Host.cs;../../desktop/StandaloneManager.Viewer.cs;../../desktop/StandaloneManager.Overlay.cs;../../overlay/LookHereOverlay/*.cs" Exclude="../../overlay/LookHereOverlay/Program.cs"/>

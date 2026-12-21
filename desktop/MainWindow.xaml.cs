@@ -21,7 +21,7 @@ public partial class MainWindow : Window
     JsonObject savedOptions;
     Release? latest;
     int page;
-    bool busy, checking, preview, exit;
+    bool busy, checking, preview, exit, rolledBack;
 
     public MainWindow()
     {
@@ -311,7 +311,11 @@ public partial class MainWindow : Window
         bool newer = latest != null && Updates.Newer("launcher", latest.Components["launcher"]);
         Row(box, "LookHere - " + current, "", ActionButton("Check For Updates", () => Check(false), true));
         if (newer) Row(box, "Update Available", latest!.Version, ActionButton("Update LookHere", Update, true));
-        Toggle(box, "Automatically Install Updates", Flag("auto"), b => Preference("auto", b));
+        Toggle(box, "Automatically Install Updates", Flag("auto"), enabled =>
+        {
+            Preference("auto", enabled);
+            if (enabled) Check(true);
+        });
     }
 
     void Settings()
@@ -337,12 +341,13 @@ public partial class MainWindow : Window
     public void Begin(string[] args)
     {
         if (args.Contains("--startup") && Flag("tray")) Hide();
-        if (args.Contains("--rollback")) Notice.Text = "Launcher update failed. Restored the previous build.";
+        rolledBack = args.Contains("--rollback");
+        if (rolledBack) Notice.Text = "Launcher update failed. Restored the previous build.";
         if (!args.Contains("--updated")) try { File.Delete(Path.Combine(Install.App, "LookHereUpdater.exe")); } catch (IOException) { }
         manager.Start();
         _ = Task.Run(() => DiscordTiles.Follow(manager, lifetime.Token));
         Health();
-        Check(!args.Contains("--rollback"));
+        Check(true);
     }
 
     int healthSequence;
@@ -367,22 +372,38 @@ public partial class MainWindow : Window
         Status.Text = "Offline";
     }
 
-    async void Check(bool automatic)
+    async void Check(bool background)
     {
         if (checking || busy) return;
         checking = true;
-        if (!automatic) Notice.Text = "Checking for updates…";
+        if (!background) Notice.Text = "Checking for updates…";
         try
         {
-            latest = await Updates.Latest();
+            try
+            {
+                latest = await Updates.Latest();
+            }
+            catch (Exception ex) when (background && Flag("auto") && !rolledBack &&
+                ex is System.Net.Http.HttpRequestException or TaskCanceledException)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), lifetime.Token);
+                latest = await Updates.Latest();
+            }
+            if (lifetime.IsCancellationRequested) return;
             if (Updates.Newer("launcher", latest.Components["launcher"]))
             {
-                Notice.Text = "LookHere update available. Open Updates to install.";
-                if (automatic && Flag("auto") && !busy && !lifetime.IsCancellationRequested) Update();
+                if (Flag("auto") && !rolledBack && !busy) Update();
+                else if (!rolledBack || !background) Notice.Text = "LookHere update available. Open Updates to install.";
             }
-            else if (!automatic) Notice.Text = "LookHere is up to date.";
+            else if (!background) Notice.Text = "LookHere is up to date.";
         }
-        catch (Exception ex) { if (!automatic) Notice.Text = "Could not check for updates. Try again later."; Install.Log(ex.Message); }
+        catch (Exception ex)
+        {
+            if (lifetime.IsCancellationRequested) return;
+            if (!background || (Flag("auto") && !rolledBack))
+                Notice.Text = "Could not check for updates. Try again in Updates.";
+            Install.Log(ex.Message);
+        }
         finally { checking = false; if (page == 2) ShowPage(2); }
     }
 
@@ -424,7 +445,13 @@ public partial class MainWindow : Window
         }
     }
 
-    internal void Restore() { Show(); WindowState = WindowState.Normal; Activate(); }
+    internal void Restore()
+    {
+        Show();
+        WindowState = WindowState.Normal;
+        Activate();
+        if (Flag("auto") && !rolledBack) Check(true);
+    }
     void Minimize(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
     void Maximize(object sender, RoutedEventArgs e) => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
     void Dismiss(object sender, RoutedEventArgs e) => Close();
