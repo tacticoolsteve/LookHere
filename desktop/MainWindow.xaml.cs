@@ -60,13 +60,76 @@ public partial class MainWindow : Window
     {
         lock (prefs) return prefs[key]?.GetValue<bool>() ?? false;
     }
+    static readonly Dictionary<string, string[]> Themes = new()
+    {
+        // Background, sidebar, text, secondary text, card, control, online
+        ["Dark"] = ["#171820", "#111219", "#F2F2FC", "#ADAFCA", "#21222E", "#313249", "#53D8AE"],
+        ["Midnight"] = ["#0C1424", "#080F1B", "#EDF5FF", "#A3B8D4", "#142137", "#243957", "#58DAB4"],
+        ["Rose"] = ["#261921", "#1B1118", "#FFF3F8", "#DCB7CA", "#34232F", "#513449", "#71E3BC"],
+        ["Light"] = ["#F2F2FA", "#E9E9F6", "#161728", "#55566C", "#FFFFFF", "#DEDEF4", "#037551"]
+    };
+
+    static readonly Dictionary<string, (string Button, string Highlight)> Accents = new()
+    {
+        ["Violet"] = ("#6B54DC", "#B9ABFF"),
+        ["Pink"] = ("#BC286F", "#FF94C9"),
+        ["Blue"] = ("#2560C3", "#85BFFF"),
+        ["Teal"] = ("#00766C", "#60DCCA"),
+        ["Amber"] = ("#9D5107", "#FFC471"),
+        ["Coral"] = ("#B93441", "#FF9797")
+    };
+
+    string Selection(string key, IEnumerable<string> choices, string fallback)
+    {
+        lock (prefs)
+        {
+            var value = prefs[key]?.ToString();
+            return value != null && choices.Contains(value) ? value : fallback;
+        }
+    }
+
+    string ThemeName => Selection("theme", Themes.Keys, Flag("light") ? "Light" : "Dark");
+    string AccentName => Selection("accent", Accents.Keys, "Violet");
+
     void Theme()
     {
         string[] keys = ["bg", "side", "fg", "dim", "card", "soft", "live"];
-        string[] light = ["#F2F2FA", "#E9E9F6", "#161728", "#55566C", "#FFFFFF", "#DEDEF4", "#037551"];
-        string[] dark = ["#171820", "#111219", "#F2F2FC", "#ADAFCA", "#21222E", "#313249", "#53D8AE"];
-        for (int i = 0; i < keys.Length; i++) Resources[keys[i]] = BrushOf((Flag("light") ? light : dark)[i]);
+        var palette = Themes[ThemeName];
+        for (int i = 0; i < keys.Length; i++) Resources[keys[i]] = BrushOf(palette[i]);
+        var accent = Accents[AccentName];
+        Resources["accent"] = BrushOf(accent.Button);
+        Resources["highlight"] = BrushOf(ThemeName == "Light" ? accent.Button : accent.Highlight);
         tray.Visible = Flag("tray");
+    }
+
+    void ChangeColor(string key, string value)
+    {
+        lock (prefs) prefs[key] = value;
+        SavePrefs();
+        Theme();
+        ShowPage(1);
+    }
+
+    void Appearance()
+    {
+        var box = Card();
+        var names = Themes.Keys.ToArray();
+        Row(box, "Theme", "", Choice(names, Array.IndexOf(names, ThemeName), i => ChangeColor("theme", names[i])));
+        var swatches = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (var (name, colors) in Accents)
+        {
+            var button = ActionButton("", () => ChangeColor("accent", name));
+            button.Background = BrushOf(colors.Button);
+            button.Width = button.Height = 34;
+            button.Margin = new Thickness(6, 0, 0, 0);
+            button.Padding = new Thickness(0);
+            button.ToolTip = name;
+            System.Windows.Automation.AutomationProperties.SetName(button, name + (name == AccentName ? " selected" : ""));
+            if (name == AccentName)
+                button.Content = new TextBlock { Text = "\uE73E", FontFamily = new FontFamily("Segoe MDL2 Assets"), Foreground = Brushes.White };
+            swatches.Children.Add(button);
+        }
+        Row(box, "Accent Color", AccentName, swatches);
     }
 
     void Preference(string key, bool value)
@@ -182,7 +245,8 @@ public partial class MainWindow : Window
         for (int i = 0; i < pages.Length; i++)
         {
             int target = i;
-            var b = ActionButton("", () => ShowPage(target), page == i);
+            var b = new Button { Style = (Style)FindResource("Navigation"), Tag = page == i ? "selected" : "" };
+            b.Click += (_, _) => ShowPage(target);
             var content = new StackPanel { Orientation = Orientation.Horizontal };
             content.Children.Add(new TextBlock
             {
@@ -195,8 +259,6 @@ public partial class MainWindow : Window
             b.Content = content;
             b.HorizontalContentAlignment = HorizontalAlignment.Left;
             b.Margin = new Thickness(0, 0, 0, 6);
-            b.Padding = new Thickness(15, 13, 8, 13);
-            if (page != i) b.Background = Brushes.Transparent;
             Nav.Children.Add(b);
         }
         var header = Label(pages[page], 28, "fg", true);
@@ -254,9 +316,9 @@ public partial class MainWindow : Window
 
     void Settings()
     {
+        Appearance();
         var box = Card();
         Pointer();
-        Toggle(box, "Use the light theme", Flag("light"), b => { Preference("light", b); ShowPage(1); });
         Toggle(box, "Start LookHere with Windows", Flag("startup"), b => Preference("startup", b));
         Toggle(box, "Keep LookHere in the system tray when closed", Flag("tray"), b => Preference("tray", b));
         box = Card();

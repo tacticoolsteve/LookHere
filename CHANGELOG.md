@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+
+- Refresh sidebar navigation and scrollbars. Add four themes and six accent colors in Settings.
+
 ## 0.4.1
 
 - Simplify navigation, version display, update controls and settings.

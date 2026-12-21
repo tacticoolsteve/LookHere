@@ -12,6 +12,38 @@
   <SolidColorBrush x:Key="soft" Color="#313249"/>
   <SolidColorBrush x:Key="accent" Color="#6B54DC"/>
   <SolidColorBrush x:Key="live" Color="#53D8AE"/>
+  <Style TargetType="ScrollBar">
+   <Style.Triggers>
+    <Trigger Property="Orientation" Value="Vertical">
+     <Setter Property="Width" Value="16"/>
+     <Setter Property="Template">
+      <Setter.Value>
+       <ControlTemplate TargetType="ScrollBar">
+        <Track Name="PART_Track" Orientation="Vertical" IsDirectionReversed="True" Margin="0,5">
+         <Track.DecreaseRepeatButton><RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0" Focusable="False"/></Track.DecreaseRepeatButton>
+         <Track.Thumb>
+          <Thumb MinHeight="24" Cursor="Hand">
+           <Thumb.Template>
+            <ControlTemplate TargetType="Thumb">
+             <Border Background="Transparent">
+              <Border x:Name="Grip" Margin="4,0" CornerRadius="4" Background="{DynamicResource highlight}" Opacity=".52"/>
+             </Border>
+             <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Grip" Property="Opacity" Value="1"/></Trigger>
+              <Trigger Property="IsDragging" Value="True"><Setter TargetName="Grip" Property="Opacity" Value="1"/></Trigger>
+             </ControlTemplate.Triggers>
+            </ControlTemplate>
+           </Thumb.Template>
+          </Thumb>
+         </Track.Thumb>
+         <Track.IncreaseRepeatButton><RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0" Focusable="False"/></Track.IncreaseRepeatButton>
+        </Track>
+       </ControlTemplate>
+      </Setter.Value>
+     </Setter>
+    </Trigger>
+   </Style.Triggers>
+  </Style>
   <Style TargetType="Button">
    <Setter Property="Foreground" Value="{DynamicResource fg}"/>
    <Setter Property="Background" Value="{DynamicResource soft}"/>
@@ -28,6 +60,28 @@
        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="shell" Property="Opacity" Value=".78"/></Trigger>
        <Trigger Property="IsPressed" Value="True"><Setter TargetName="shell" Property="Opacity" Value=".58"/></Trigger>
        <Trigger Property="IsEnabled" Value="False"><Setter TargetName="shell" Property="Opacity" Value=".45"/></Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+  <Style x:Key="Navigation" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="Button">
+      <Grid Height="46">
+       <Border x:Name="Surface" Background="{DynamicResource highlight}" CornerRadius="10" Opacity="0"/>
+       <Border x:Name="Marker" Background="{DynamicResource highlight}" CornerRadius="2" Width="4" Height="22" HorizontalAlignment="Left" Visibility="Hidden"/>
+       <Border Background="Transparent" Padding="18,0"><ContentPresenter VerticalAlignment="Center"/></Border>
+      </Grid>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Opacity" Value=".09"/></Trigger>
+       <Trigger Property="Tag" Value="selected">
+        <Setter TargetName="Surface" Property="Opacity" Value=".15"/>
+        <Setter TargetName="Marker" Property="Visibility" Value="Visible"/>
+        <Setter Property="Foreground" Value="{DynamicResource highlight}"/>
+       </Trigger>
+       <Trigger Property="IsPressed" Value="True"><Setter TargetName="Surface" Property="Opacity" Value=".25"/></Trigger>
       </ControlTemplate.Triggers>
      </ControlTemplate>
     </Setter.Value>
@@ -92,9 +146,9 @@
  <Grid>
   <Grid.ColumnDefinitions><ColumnDefinition Width="198"/><ColumnDefinition/></Grid.ColumnDefinitions>
   <Grid.RowDefinitions><RowDefinition Height="54"/><RowDefinition/><RowDefinition Height="60"/></Grid.RowDefinitions>
-  <Border Grid.RowSpan="3" Background="{DynamicResource side}"/>
+  <Border Grid.RowSpan="3" Background="{DynamicResource side}" BorderBrush="{DynamicResource soft}" BorderThickness="0,0,1,0"/>
   <StackPanel Orientation="Horizontal" Margin="22,7,0,0">
-   <Border CornerRadius="10" Width="32" Height="32" Background="{StaticResource accent}">
+   <Border CornerRadius="10" Width="32" Height="32" Background="{DynamicResource accent}">
     <Canvas Width="24" Height="24">
      <Ellipse Canvas.Left="14" Canvas.Top="4" Width="7" Height="7" Stroke="#FF87C6" StrokeThickness="2"/>
      <Path Fill="White" Data="M4,3 L18,13 L12,14 L15,20 L12,22 L9,16 L4,20 Z"/>
@@ -102,7 +156,8 @@
    </Border>
    <TextBlock Text="LookHere" FontWeight="Bold" FontSize="19" VerticalAlignment="Center" Margin="10,0,0,0"/>
   </StackPanel>
-  <StackPanel x:Name="Nav" Grid.Row="1" Margin="14,32,14,0"/>
+  <StackPanel x:Name="Nav" Grid.Row="1" Margin="14,16,14,0"/>
+  <Border Grid.Row="2" Margin="22,0" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource soft}"/>
   <TextBlock x:Name="Build" Grid.Row="2" Margin="28,0" Foreground="{DynamicResource dim}" VerticalAlignment="Center" FontSize="12"/>
   <StackPanel Grid.Column="1" HorizontalAlignment="Right" Orientation="Horizontal" Margin="0,0,10,0" WindowChrome.IsHitTestVisibleInChrome="True">
    <Ellipse x:Name="Indicator" Height="8" Width="8" Fill="{DynamicResource dim}"/>
@@ -115,7 +170,7 @@
    <StackPanel x:Name="Body" Margin="34,8,34,8"/>
   </ScrollViewer>
   <StackPanel Grid.Row="2" Grid.Column="1" Margin="34,0" VerticalAlignment="Center">
-   <ProgressBar Height="4" x:Name="Progress" Visibility="Collapsed" Foreground="{StaticResource accent}" Margin="0,0,0,8"/>
+   <ProgressBar Height="4" x:Name="Progress" Visibility="Collapsed" Foreground="{DynamicResource accent}" Margin="0,0,0,8"/>
    <TextBlock x:Name="Notice" TextWrapping="Wrap" Foreground="{DynamicResource dim}" FontSize="13"/>
   </StackPanel>
  </Grid>
