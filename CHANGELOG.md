@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.2
+
+- Show Save Changes only for unsaved pointer preferences.
+
 ## 0.5.1
 
 - Honor automatic updates when reopening LookHere, enabling the setting and checking manually. Retry a failed background network check once.

@@ -275,21 +275,39 @@ public partial class MainWindow : Window
             Body.BeginAnimation(OpacityProperty, new DoubleAnimation(.35, 1, TimeSpan.FromMilliseconds(150)));
     }
 
-    string Binding => (options["holdHotkey"]?.ToString() ?? "ShiftLeft").Replace("ShiftLeft", "Left Shift").Replace("ShiftRight", "Right Shift");
+    string Binding => (savedOptions["holdHotkey"]?.ToString() ?? "ShiftLeft").Replace("ShiftLeft", "Left Shift").Replace("ShiftRight", "Right Shift");
 
     void Pointer()
     {
         var box = Card();
+        var save = ActionButton("Save Changes", Save, true);
+        save.Click += (_, _) => RefreshSave();
+        save.HorizontalAlignment = HorizontalAlignment.Right;
+        save.Margin = new Thickness(0, 8, 0, 0);
+        void RefreshSave() => save.Visibility = Shown(!JsonNode.DeepEquals(options, savedOptions));
+
+        void Set(string key, JsonNode value, JsonNode fallback)
+        {
+            if (savedOptions[key] == null && JsonNode.DeepEquals(value, fallback))
+                options.Remove(key);
+            else
+                options[key] = value;
+            RefreshSave();
+        }
+
         string[] keys = ["ShiftLeft", "ShiftRight", "Backquote", "ControlLeft", "AltLeft", "Space", "KeyP", "KeyQ", "KeyX"];
         var hotkey = options["holdHotkey"]?.ToString() ?? "ShiftLeft";
         if (!keys.Contains(hotkey)) keys = [hotkey, .. keys];
         Row(box, "Hold to point", "Hold this key over the video. Middle-click to ping.",
-            Choice(keys.Select(k => k.Replace("ShiftLeft", "Left Shift").Replace("ShiftRight", "Right Shift")).ToArray(), Array.IndexOf(keys, hotkey), i => options["holdHotkey"] = keys[i]));
+            Choice(keys.Select(k => k.Replace("ShiftLeft", "Left Shift").Replace("ShiftRight", "Right Shift")).ToArray(), Array.IndexOf(keys, hotkey), i => Set("holdHotkey", keys[i], "ShiftLeft")));
         double[] scales = [.75, 1, 1.25, 1.5, 2];
-        Row(box, "Pointer size", "", Choice(["75%", "100%", "125%", "150%", "200%"], Array.IndexOf(scales, options["scale"]?.GetValue<double>() ?? 1), i => options["scale"] = scales[i]));
-        Toggle(box, "Show viewer names", options["showNames"]?.GetValue<bool>() ?? true, b => options["showNames"] = b);
-        Toggle(box, "Use dots instead of arrows", options["dot"]?.GetValue<bool>() ?? false, b => options["dot"] = b);
-        Row(Body, "Apply preferences", "Save to apply the new pointer settings.", ActionButton("Save changes", () =>
+        Row(box, "Pointer size", "", Choice(["75%", "100%", "125%", "150%", "200%"], Array.IndexOf(scales, options["scale"]?.GetValue<double>() ?? 1), i => Set("scale", scales[i], 1.0)));
+        Toggle(box, "Show viewer names", options["showNames"]?.GetValue<bool>() ?? true, b => Set("showNames", b, true));
+        Toggle(box, "Use dots instead of arrows", options["dot"]?.GetValue<bool>() ?? false, b => Set("dot", b, false));
+        box.Children.Add(save);
+        RefreshSave();
+
+        void Save()
         {
             using var batch = new FileBatch();
             var changed = new JsonObject();
@@ -300,8 +318,7 @@ public partial class MainWindow : Window
             options = Install.Options();
             savedOptions = options.DeepClone().AsObject();
             manager.Refresh();
-            Notice.Text = "Pointer settings saved.";
-        }, true));
+        }
     }
 
     void UpdatePage()
