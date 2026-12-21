@@ -360,13 +360,22 @@ internal sealed partial class StandaloneManager : IDisposable
         }
     }
 
+    // Only retain keys for the current lobby snapshot.
+    private readonly Dictionary<string, string> _voiceKeys = new(StringComparer.Ordinal);
+    private string VoiceKey(LobbyInfo lobby, string owner)
+    {
+        if (!_voiceKeys.TryGetValue(owner, out var key))
+            _voiceKeys[owner] = key = "vc1_" + Standalone.DiscoveryKey(lobby.GuildId, lobby.ChannelId, owner);
+        return key;
+    }
+
     private void Supervise(DateTime now)
     {
         if (_suspended) return;
         bool dirty = false;
 
         // Pause markers only apply while the same lobby/stream situation continues.
-        string hostSig = HostSignature();
+        string hostSig = _autoHostPausedFor.Length > 0 || _autoHostError != null ? HostSignature() : "";
         if (_autoHostPausedFor.Length > 0 && _autoHostPausedFor != hostSig) _autoHostPausedFor = "";
 
         if (_lobby == null || !_autoLobby || _pluginActiveCached)
@@ -376,7 +385,6 @@ internal sealed partial class StandaloneManager : IDisposable
         }
         else if (_watchMode == "monitor")
         {
-            if (_selectedOwners.RemoveWhere(id => !_lobby.Streams.Any(s => s.UserId == id)) > 0) dirty = true;
             if (!_selectedOwners.Contains(_preferredOwner))
             {
                 _preferredOwner = _selectedOwners.FirstOrDefault() ?? "";
@@ -388,7 +396,7 @@ internal sealed partial class StandaloneManager : IDisposable
                 dirty = true;
             }
         }
-        else if (!_lobby.Streams.Any(s => s.UserId == _preferredOwner)) _preferredOwner = "";
+        else if (!Standalone.IsStreaming(_lobby, _preferredOwner)) _preferredOwner = "";
         if (_autoHostError != null && _autoHostErrorFor != hostSig) { _autoHostError = null; _autoHostErrorFor = ""; }
 
         if ((now - _pluginCheckedAt).TotalMilliseconds > 3000)
@@ -425,11 +433,10 @@ internal sealed partial class StandaloneManager : IDisposable
             string? ownerId = null;
             if (_autoLobby && !pluginActive && _botReady && _lobby != null && _userId != null && _autoHostPausedFor.Length == 0)
             {
-                var stream = _lobby.Streams.FirstOrDefault(s => s.UserId == _userId);
-                if (stream != null)
+                if (Standalone.IsStreaming(_lobby, _userId))
                 {
-                    desiredKey = "vc1_" + Standalone.DiscoveryKey(_lobby.GuildId, _lobby.ChannelId, stream.UserId);
-                    ownerId = stream.UserId;
+                    desiredKey = VoiceKey(_lobby, _userId);
+                    ownerId = _userId;
                 }
             }
             if (_host != null && _host.Mode == "auto" && (desiredKey == null || _host.DiscoveryKey != desiredKey))
@@ -469,7 +476,7 @@ internal sealed partial class StandaloneManager : IDisposable
         {
             if (_viewer != null && _viewer.Auto)
             {
-                string? pickKey = pick != null ? "vc1_" + Standalone.DiscoveryKey(_lobby!.GuildId, _lobby.ChannelId, pick.UserId) : null;
+                string? pickKey = pick != null ? VoiceKey(_lobby!, pick.UserId) : null;
                 if (pick == null || _viewer.DiscoveryKey != pickKey)
                 {
                     StopViewerSession(_viewer);
@@ -478,7 +485,7 @@ internal sealed partial class StandaloneManager : IDisposable
             }
             if (_viewer == null && pick != null && pick.Ready != false && HasWatchArea && now >= _nextAutoViewerAt)
             {
-                string key = "vc1_" + Standalone.DiscoveryKey(_lobby!.GuildId, _lobby.ChannelId, pick.UserId);
+                string key = VoiceKey(_lobby!, pick.UserId);
                 BeginViewerJoin(true, key, pick.UserId, pick.Name, null);
                 dirty = true;
             }
@@ -882,7 +889,7 @@ internal sealed partial class StandaloneManager : IDisposable
             ViewerStatus = (viewer != null || _waitingFor != null || _manualWatch != null) && !HasWatchArea ? "focus" : viewer == null && _waitingFor != null ? "waiting" : viewerStatus,
             ViewerError = viewerError,
             ViewerMode = _manualWatch != null ? "manual" : (viewer?.Auto == true || _waitingFor != null ? "auto" : ""),
-            WatchingName = viewer?.StreamName ?? _waitingFor?.Name ?? _manualWatch?.Label ?? "",
+            WatchingName = _waitingFor?.Name ?? viewer?.StreamName ?? _manualWatch?.Label ?? "",
             SelectedOwners = _selectedOwners.ToArray(),
             WatchingOwnerId = viewer?.OwnerId ?? _waitingFor?.UserId,
             CodeRequired = viewer?.CodeRequired ?? false,

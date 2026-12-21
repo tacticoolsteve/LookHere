@@ -1,5 +1,5 @@
-LookHere 0.6.1 for Windows x64
+LookHere 0.6.2 for Windows x64
 
-Drawing now renders each stroke as one smooth curve. Circles, loops and corners flow cleanly. The dots and beads between line segments are gone, and single taps no longer leave a dot.
+Watch A Stream and Incoming Pointers now show the same Discord name in voice channels. LookHere uses the server nickname when available, then the global display name, then the username. Hover over a stream name to see the account handle.
 
-Everything from 0.6.0 stays the same: hold Left Shift to point, tap the middle mouse button to ping, or hold it to draw fading trails in your cursor color. The relay stays compatible with older clients.
+LookHere reuses session keys and checks for departed streamers when the roster changes, reducing repeated work while watching or sharing.

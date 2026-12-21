@@ -1006,8 +1006,10 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
     // have no access to these sessions, even when all Discord IDs are known.
     const grants = new Map<string, Grant>();
     const leases = new Map<string, number>();
-    const handles = new Map<string, string>();
-    const avatars = new Map<string, string>();
+    const profiles = new Map<string, { handle?: string; name: string; avatarUrl?: string }>();
+    function displayName(guildId: string, id: string): string {
+        return sanitizeName(opts.discord?.nicknameFor?.(guildId, id) || profiles.get(id)?.name || profiles.get(id)?.handle);
+    }
     function avatarUrl(user: { id: string; avatar?: string }): string | undefined {
         if (!/^\d{5,32}$/.test(user.id)) return undefined;
         if (user.avatar && /^(a_)?[a-f0-9]{32}$/.test(user.avatar))
@@ -1026,14 +1028,15 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         return "vc1_" + createHash("sha256").update(input).digest().subarray(0, 16).toString("base64url");
     }
 
-    function matches(userId: string, key: string, host: boolean, grant?: Grant): boolean {
+    function matchingLobby(userId: string, key: string, host: boolean, grant?: Grant) {
         if (!opts.discord?.botReady() || (leases.get(userId) ?? 0) <= Date.now()) return false;
         const lobby = opts.discord.lobbyFor(userId);
         if (!lobby || (grant && (grant.guildId !== lobby.guildId || grant.channelId !== lobby.channelId))) return false;
-        return lobby.streams.some(stream => {
+        const matched = lobby.streams.some(stream => {
             if (host !== (stream.userId === userId)) return false;
             return key === voiceDiscovery(lobby.guildId, lobby.channelId, stream.userId);
         });
+        return matched && lobby;
     }
 
     const voiceKey = /^vc1_[A-Za-z0-9_-]{22}$/;
@@ -1043,21 +1046,29 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         const hash = sha256(header.slice(7));
         const grant = grants.get(hash);
         if (!grant || grant.role !== role || grant.expires <= Date.now()
-            || !matches(grant.userId, key, role === "host", grant)) return;
+            || !matchingLobby(grant.userId, key, role === "host", grant)) return;
         // Consumption is synchronous with creation. A host which hasn't connected
         // yet must not burn a waiting viewer's permission on every 404.
-        return { userId: grant.userId, consume: () => grants.delete(hash) };
+        return { guildId: grant.guildId, userId: grant.userId, consume: () => grants.delete(hash) };
     }
 
     function reconcileVoice(): void {
         for (const session of sessions.values()) {
             if (!session.voiceHost) continue;
-            if (!matches(session.voiceHost, session.discoveryKey, true)) {
+            if (!matchingLobby(session.voiceHost, session.discoveryKey, true)) {
                 endSession(session, "voice_ended");
                 continue;
             }
             for (const viewer of session.viewers.values()) {
-                if (viewer.voiceUser && matches(viewer.voiceUser, session.discoveryKey, false)) continue;
+                const lobby = viewer.voiceUser && matchingLobby(viewer.voiceUser, session.discoveryKey, false);
+                if (lobby && viewer.voiceUser) {
+                    const name = displayName(lobby.guildId, viewer.voiceUser);
+                    if (viewer.name !== name) {
+                        viewer.name = name;
+                        if (viewer.socket) broadcastPeers(session, JSON.stringify({ t: "join", viewer: viewerPayload(viewer) }), viewer.socket);
+                    }
+                    continue;
+                }
                 const connected = viewer.socket !== null;
                 closeSocket(viewer.socket, 4004, "voice_left");
                 viewer.socket = null;
@@ -1069,15 +1080,14 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         if (!opts.discord?.botReady()) {
             grants.clear();
             leases.clear();
-            handles.clear();
-            avatars.clear();
+            profiles.clear();
         }
         reconcileVoice();
     });
     const voiceSweep = setInterval(() => {
         const now = Date.now();
         for (const [key, grant] of grants) if (grant.expires <= now) grants.delete(key);
-        for (const [id, expires] of leases) if (expires <= now) { leases.delete(id); handles.delete(id); avatars.delete(id); }
+        for (const [id, expires] of leases) if (expires <= now) { leases.delete(id); profiles.delete(id); }
         reconcileVoice();
     }, 5000);
     voiceSweep.unref();
@@ -1253,10 +1263,10 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         const viewer: Viewer = {
             voiceUser: grant?.userId,
             presenceId,
-            avatarUrl: grant ? avatars.get(grant.userId) : undefined,
+            avatarUrl: grant ? profiles.get(grant.userId)?.avatarUrl : undefined,
             id: viewerId,
             tokenHash,
-            name: sanitizeName(body.name),
+            name: grant ? displayName(grant.guildId, grant.userId) : sanitizeName(body.name),
             color: pickColor(session),
             codeVerified,
             connectedOnce: false,
@@ -1336,19 +1346,18 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         if (lobby) {
             const now = Date.now();
             leases.set(user.id, now + 30000);
-            if (user.handle) handles.set(user.id, user.handle);
-            const avatar = avatarUrl(user);
-            if (avatar) avatars.set(user.id, avatar);
+            profiles.set(user.id, { name: user.username, handle: user.handle, avatarUrl: avatarUrl(user) });
             // Filter only the response. Keep the gateway directory intact for authorization.
             // Include self immediately so the first poll can start automatic hosting.
             const streams = lobby.streams
-                .filter(s => s.userId === userId || ((leases.get(s.userId) ?? 0) > now && handles.has(s.userId)))
+                .filter(s => s.userId === userId || ((leases.get(s.userId) ?? 0) > now && profiles.get(s.userId)?.handle))
                 .map(s => {
-                    const handle = handles.get(s.userId);
-                    if (!handle || s.userId === userId) return handle ? { ...s, handle, name: handle } : s;
+                    const handle = profiles.get(s.userId)?.handle;
+                    const name = displayName(lobby!.guildId, s.userId);
+                    if (!handle || s.userId === userId) return handle ? { ...s, handle, name } : s;
                     const key = voiceDiscovery(lobby!.guildId, lobby!.channelId, s.userId);
                     const session = sessions.get(sessionsByDiscovery.get(key) ?? "");
-                    return { ...s, handle, name: handle, avatarUrl: avatars.get(s.userId), ready: !!session?.hostConnected && !session.ended };
+                    return { ...s, handle, name, avatarUrl: profiles.get(s.userId)?.avatarUrl, ready: !!session?.hostConnected && !session.ended };
                 });
             lobby = { ...lobby, streams };
             const base = { userId: user.id, guildId: lobby.guildId, channelId: lobby.channelId, expires: now + 15000 };
@@ -1520,8 +1529,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             clearInterval(voiceSweep);
             grants.clear();
             leases.clear();
-            handles.clear();
-            avatars.clear();
+            profiles.clear();
             try { void opts.discord?.close(); } catch { /* ignore */ }
             for (const session of [...sessions.values()]) endSession(session, "server_shutdown");
             for (const ws of sockets.keys()) ws.terminate();

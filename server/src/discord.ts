@@ -53,6 +53,7 @@ export interface DiscordDirectory {
     botReady(): boolean;
     verifyUser(token: string): Promise<DiscordUser | null>;
     lobbyFor(userId: string): LobbyInfo | null;
+    nicknameFor?(guildId: string, userId: string): string | undefined;
     onChange?(callback: () => void): void;
     close(): Promise<void>;
 }
@@ -63,6 +64,7 @@ interface ChannelRecord {
 }
 
 interface VoiceRecord {
+    nickname?: string;
     channelId: string | null;
     selfStream: boolean;
     name: string | null;
@@ -183,7 +185,14 @@ export class VoiceDirectory {
             guild.voice.delete(userId);
             return;
         }
-        guild.voice.set(userId, { channelId, selfStream: d.self_stream === true, name });
+        const nickname = d.member && Object.hasOwn(d.member, "nick")
+            ? (typeof d.member.nick === "string" ? d.member.nick.trim() || undefined : undefined)
+            : guild.voice.get(userId)?.nickname;
+        guild.voice.set(userId, { channelId, selfStream: d.self_stream === true, name, nickname });
+    }
+
+    nicknameFor(guildId: string, userId: string): string | undefined {
+        return this.guilds.get(guildId)?.voice.get(userId)?.nickname;
     }
 
     /** The voice lobby of one user as seen by the bot, or null when the user is not in a visible voice channel. */
@@ -489,6 +498,7 @@ export function createDiscordIntegration(options: DiscordIntegrationOptions = {}
         botReady: () => bot?.isReady === true,
         verifyUser,
         // Never serve cached voice states while the gateway is down.
+        nicknameFor: (guildId, userId) => bot?.directory.nicknameFor(guildId, userId),
         lobbyFor: (userId: string) => (configured && bot && bot.isReady ? bot.directory.lobbyFor(userId) : null),
         onChange: callback => { changed = callback; },
         start: () => bot?.start(),

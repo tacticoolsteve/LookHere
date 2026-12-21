@@ -159,7 +159,7 @@ test("health and service endpoints are UptimeRobot compatible", async t => {
     const body = await health.json();
     assert.equal(body.status, "ok");
     assert.equal(body.service, "lookhere-relay");
-    assert.equal(body.version, "0.6.1");
+    assert.equal(body.version, "0.6.2");
     assert.equal(body.sessions, 0);
     assert.equal(body.connections, 0);
 
@@ -845,7 +845,7 @@ test("Discord endpoints stay off and safe without configuration", async t => {
     assert.deepEqual(lobby.json, { configured: false, botReady: false, lobby: null });
     const root = await (await fetch(`${base}/`)).json();
     assert.equal(root.discord, false);
-    assert.equal(root.version, "0.6.1");
+    assert.equal(root.version, "0.6.2");
 });
 
 test("Discord lobby matches users with a verified OAuth token", async t => {
@@ -995,6 +995,7 @@ test("voice grants are role-bound and single use, channel moves revoke sockets, 
     const { base, wsUrl } = await startRelay(t, { discord: {
         configured: true, clientId: "12345678", botReady: () => online,
         verifyUser: async token => ({ id: token.split(".")[0]!, username: "Sam", handle: "handle_" + token.split(".")[0] }),
+        nicknameFor: (guild, id) => directory.nicknameFor(guild, id),
         lobbyFor: id => directory.lobbyFor(id), onChange: fn => { change = fn; }, close: async () => {}
     } });
     const poll = async (id: string) => (await post(base, "/api/discord/lobby", {},
@@ -1013,7 +1014,14 @@ test("voice grants are role-bound and single use, channel moves revoke sockets, 
     const viewer = await poll("viewer");
     assert.equal(viewer.lobby.streams[0].ready, false);
     assert.equal(viewer.lobby.streams[0].handle, "handle_owner1");
-    assert.equal(viewer.lobby.streams[0].name, "handle_owner1");
+    assert.equal(viewer.lobby.streams[0].name, "Sam");
+    for (const id of ["owner1", "viewer"]) {
+        directory.apply({ t: "VOICE_STATE_UPDATE", d: { guild_id: "guild9", user_id: id,
+            channel_id: "chan1", self_stream: id === "owner1", member: { nick: "Server Sam" } } });
+    }
+    const renamed = (await poll("viewer")).lobby.streams[0];
+    assert.equal(renamed.name, "Server Sam");
+    assert.equal(renamed.handle, "handle_owner1");
     assert.equal((await request(viewer.viewerGrant, false)).status, 403);
     assert.equal((await request(viewer.viewerGrant)).status, 404);
     const created = await request(host.hostGrant, false);
@@ -1034,6 +1042,7 @@ test("voice grants are role-bound and single use, channel moves revoke sockets, 
     const late = await request((await poll("viewer")).viewerGrant);
     const peer = await Client.authed(wsUrl, { role: "viewer", sessionId, token: late.json.viewerToken });
     assert.deepEqual(peer.ready.pointers, []);
+    assert.equal(v.ready.self.name, renamed.name);
     assert.ok(v.ready.self.presenceId);
     assert.equal(peer.ready.self.presenceId, v.ready.self.presenceId);
     assert.notEqual(peer.ready.self.id, v.ready.self.id);
@@ -1043,6 +1052,11 @@ test("voice grants are role-bound and single use, channel moves revoke sockets, 
     await overlay.waitFor("ping");
     await peer.expectNo("p");
     await peer.expectNo("ping");
+    directory.apply({ t: "VOICE_STATE_UPDATE", d: { guild_id: "guild9", user_id: "viewer",
+        channel_id: "chan1", member: { nick: null } } });
+    change();
+    const updated = await h.waitFor(m => m.t === "join" && m.viewer.name === "Sam");
+    assert.equal(updated.viewer.presenceId, v.ready.self.presenceId);
     const stale = await poll("viewer");
     directory.apply({ t: "VOICE_STATE_UPDATE", d: { guild_id: "guild9", user_id: "viewer", channel_id: "chan2" } });
     change();

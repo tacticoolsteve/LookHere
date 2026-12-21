@@ -449,10 +449,13 @@ public partial class MainWindow
             DockPanel.SetDock(button, Dock.Right);
             if (s.WatchMode != "focus") line.Children.Add(button);
             var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) };
-            text.Children.Add(Label(stream.Handle ?? (stream.Name == "Member" ? "Discord stream · " + userId[^Math.Min(4, userId.Length)..] : stream.Name), 14, "fg", true));
+            string displayName = string.IsNullOrWhiteSpace(stream.Name)
+                ? stream.Handle ?? "Discord stream · " + userId[^Math.Min(4, userId.Length)..] : stream.Name;
+            if (stream.Handle != null) text.ToolTip = "@" + stream.Handle;
+            text.Children.Add(Label(displayName, 14, "fg", true));
             bool connected = watching && s.ViewerStatus == "watching";
             text.Children.Add(Label(connected ? "Watching" : selected ? "Selected" : "Sharing Now", 13, connected ? "live" : "dim"));
-            var avatar = Avatar(stream.Handle ?? stream.Name, stream.AvatarUrl);
+            var avatar = Avatar(displayName, stream.AvatarUrl);
             DockPanel.SetDock(avatar, Dock.Left);
             line.Children.Add(avatar);
             line.Children.Add(text);

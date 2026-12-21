@@ -269,6 +269,9 @@ internal sealed partial class StandaloneManager
         string sig = LobbySignature(lobby);
         if (sig != _lobbySig)
         {
+            _voiceKeys.Clear();
+            if (lobby != null && _selectedOwners.Count != 0)
+                _selectedOwners.RemoveWhere(id => !Standalone.IsStreaming(lobby, id));
             _lobbySig = sig;
             _lobby = lobby;
             dirty = true;

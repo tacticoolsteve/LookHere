@@ -220,11 +220,19 @@ internal static class Standalone
         return guild + (string.IsNullOrWhiteSpace(lobby.ChannelName) ? "Voice channel" : lobby.ChannelName);
     }
 
-    public static bool IsStreaming(LobbyInfo lobby, string userId) => lobby.Streams.Any(s => s.UserId == userId);
+    public static bool IsStreaming(LobbyInfo lobby, string userId) => FindStream(lobby, userId) != null;
+
+    private static LobbyStream? FindStream(LobbyInfo lobby, string? id)
+    {
+        if (string.IsNullOrEmpty(id)) return null;
+        for (int i = 0; i < lobby.Streams.Count; i++)
+            if (lobby.Streams[i].UserId == id) return lobby.Streams[i];
+        return null;
+    }
 
     // A missing or expired choice must never transfer the cursor to another host.
     public static LobbyStream? PickStream(LobbyInfo lobby, string selfId, string? preferredUserId) =>
-        lobby.Streams.FirstOrDefault(s => s.UserId != selfId && s.UserId == preferredUserId);
+        preferredUserId == selfId ? null : FindStream(lobby, preferredUserId);
 
     public static LobbyStream? NextStream(LobbyInfo lobby, string selfId, string? currentUserId)
     {
@@ -248,7 +256,14 @@ internal sealed record FocusedTile(long Hwnd, string Name, Area Bounds)
 
     public LobbyStream? Match(LobbyInfo lobby, string self)
     {
-        var matches = lobby.Streams.Where(s => string.Equals(s.Handle, Name, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
-        return matches.Length == 1 && matches[0].UserId != self ? matches[0] : null;
+        LobbyStream? match = null;
+        for (int i = 0; i < lobby.Streams.Count; i++)
+        {
+            var stream = lobby.Streams[i];
+            if (!string.Equals(stream.Handle, Name, StringComparison.OrdinalIgnoreCase)) continue;
+            if (match != null || stream.UserId == self) return null;
+            match = stream;
+        }
+        return match;
     }
 }
