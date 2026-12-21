@@ -42,6 +42,7 @@ internal sealed class StandaloneSnapshot
     public string? ViewerError { get; init; }
     public string ViewerMode { get; init; } = "";
     public string WatchingName { get; init; } = "";
+    public string[] SelectedOwners { get; init; } = [];
     public string? WatchingOwnerId { get; init; }
     public bool CodeRequired { get; init; }
     public bool CanPoint { get; init; }
@@ -163,6 +164,7 @@ internal sealed partial class StandaloneManager : IDisposable
 
     // Standalone preferences, copied from launcher.json and written back through the shared prefs object.
     private bool _autoLobby = true;
+    private readonly HashSet<string> _selectedOwners = new(StringComparer.Ordinal);
     private string _preferredOwner = "";
     private bool _inviteOnly;
     private string _shareMode = "monitor";
@@ -179,9 +181,14 @@ internal sealed partial class StandaloneManager : IDisposable
         {
             var screen = MonitorArea(_watchMonitor);
             var b = tile.Bounds;
-            if (b.X < screen.X || b.Y < screen.Y || b.Right > screen.Right || b.Bottom > screen.Bottom
-                || (_manualWatch == null && (_lobby == null || _userId == null ||
-                    tile.Match(_lobby, _userId)?.UserId != _preferredOwner))) tile = null;
+            if (b.X < screen.X || b.Y < screen.Y || b.Right > screen.Right || b.Bottom > screen.Bottom)
+                tile = null;
+            else if (_manualWatch == null)
+            {
+                var owner = _lobby != null && _userId != null ? tile.Match(_lobby, _userId)?.UserId : null;
+                if (owner == null || !_selectedOwners.Contains(owner)) tile = null;
+                else _preferredOwner = owner;
+            }
         }
         if (_manualWatch != null && tile != null)
         {
@@ -362,8 +369,26 @@ internal sealed partial class StandaloneManager : IDisposable
         string hostSig = HostSignature();
         if (_autoHostPausedFor.Length > 0 && _autoHostPausedFor != hostSig) _autoHostPausedFor = "";
 
-        if (_lobby == null || !_autoLobby || _pluginActiveCached || !_lobby.Streams.Any(s => s.UserId == _preferredOwner))
+        if (_lobby == null || !_autoLobby || _pluginActiveCached)
+        {
+            _selectedOwners.Clear();
             _preferredOwner = "";
+        }
+        else if (_watchMode == "monitor")
+        {
+            if (_selectedOwners.RemoveWhere(id => !_lobby.Streams.Any(s => s.UserId == id)) > 0) dirty = true;
+            if (!_selectedOwners.Contains(_preferredOwner))
+            {
+                _preferredOwner = _selectedOwners.FirstOrDefault() ?? "";
+                _focus = null;
+            }
+            if (_focus != null && (_userId == null || _focus.Match(_lobby, _userId)?.UserId != _preferredOwner))
+            {
+                _focus = null;
+                dirty = true;
+            }
+        }
+        else if (!_lobby.Streams.Any(s => s.UserId == _preferredOwner)) _preferredOwner = "";
         if (_autoHostError != null && _autoHostErrorFor != hostSig) { _autoHostError = null; _autoHostErrorFor = ""; }
 
         if ((now - _pluginCheckedAt).TotalMilliseconds > 3000)
@@ -521,7 +546,7 @@ internal sealed partial class StandaloneManager : IDisposable
                 case "sharePid": _sharePid = IntOf(clone, 0); break;
                 case "shareTitle": _shareTitle = clone?.ToString() ?? ""; break;
                 case "shareRegion": _shareRegion = Area.FromJson(clone); break;
-                case "watchMode": _preferredOwner = ""; _autoWatchPausedFor = ""; _watchMode = clone?.ToString() switch { "region" => "region", "monitor" => "monitor", _ => "focus" }; _focus = null; break;
+                case "watchMode": _selectedOwners.Clear(); _preferredOwner = ""; _autoWatchPausedFor = ""; _watchMode = clone?.ToString() switch { "region" => "region", "monitor" => "monitor", _ => "focus" }; _focus = null; break;
                 case "watchMonitor": _focus = null; _watchMonitor = Math.Clamp(IntOf(clone, 1), 1, 16); break;
                 case "watchRegion": _watchRegion = Area.FromJson(clone); break;
                 default: return;
@@ -639,6 +664,7 @@ internal sealed partial class StandaloneManager : IDisposable
         _message = null;
         _preferredOwner = "";
         _focus = null;
+        _selectedOwners.Clear();
         _manualWatch = new WatchIntent { Key = key, Label = Standalone.FormatLobbyCode(key), NextJoinAt = DateTime.UtcNow };
         Publish();
     });
@@ -652,6 +678,8 @@ internal sealed partial class StandaloneManager : IDisposable
         _viewerNoticeRetrying = false;
         _codeError = null;
         _verifyBusy = false;
+        _selectedOwners.Clear();
+        _preferredOwner = "";
         if (sig.Length > 0) _autoWatchPausedFor = sig;
         _focus = null;
         Publish();
@@ -675,6 +703,7 @@ internal sealed partial class StandaloneManager : IDisposable
             Publish();
             return;
         }
+        if (_watchMode == "monitor") _selectedOwners.Add(next.UserId);
         _preferredOwner = next.UserId;
         _focus = null;
         _autoWatchPausedFor = "";
@@ -854,6 +883,7 @@ internal sealed partial class StandaloneManager : IDisposable
             ViewerError = viewerError,
             ViewerMode = _manualWatch != null ? "manual" : (viewer?.Auto == true || _waitingFor != null ? "auto" : ""),
             WatchingName = viewer?.StreamName ?? _waitingFor?.Name ?? _manualWatch?.Label ?? "",
+            SelectedOwners = _selectedOwners.ToArray(),
             WatchingOwnerId = viewer?.OwnerId ?? _waitingFor?.UserId,
             CodeRequired = viewer?.CodeRequired ?? false,
             CanPoint = viewer?.CanPoint ?? false,

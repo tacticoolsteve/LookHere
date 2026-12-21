@@ -262,6 +262,7 @@ internal sealed partial class StandaloneManager
         }
         if (_lobby?.GuildId != lobby?.GuildId || _lobby?.ChannelId != lobby?.ChannelId)
         {
+            _selectedOwners.Clear();
             _preferredOwner = "";
             _focus = null;
         }
@@ -488,11 +489,37 @@ internal sealed partial class StandaloneManager
         _verifyBusy = false;
     }
 
+    public void UnwatchOwner(string userId) => Post(() =>
+    {
+        if (!_selectedOwners.Remove(userId)) return;
+        if (_preferredOwner == userId)
+        {
+            _focus = null;
+            _preferredOwner = _selectedOwners.FirstOrDefault() ?? "";
+            if (_viewer?.Auto == true) StopViewerSession(_viewer);
+            _viewerNotice = null;
+        }
+        Publish();
+    });
+
     /// <summary>Watches a specific live stream from the voice lobby (or switches to it).</summary>
     public void WatchOwner(string userId) => Post(() =>
     {
-        _preferredOwner = userId ?? "";
-        _focus = null;
+        if (_lobby == null || _userId == null || Standalone.PickStream(_lobby, _userId, userId) == null) return;
+        if (_watchMode == "monitor")
+        {
+            _selectedOwners.Add(userId);
+            if (_preferredOwner.Length == 0 || _manualWatch != null)
+            {
+                _preferredOwner = userId;
+                _focus = null;
+            }
+        }
+        else
+        {
+            _preferredOwner = userId;
+            _focus = null;
+        }
         _autoWatchPausedFor = "";
         _viewerNotice = null;
         _viewerNoticeRetrying = false;

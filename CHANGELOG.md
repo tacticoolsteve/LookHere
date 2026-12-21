@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0
+
+- Select multiple friends in Whole Monitor mode and switch by enlarging their Discord video.
+- Show a local ping ripple on middle-click.
+
 ## 0.4.3
 
 - Refresh Streams, add avatars and incoming viewers, brand Windows icons, and use middle-click to ping.

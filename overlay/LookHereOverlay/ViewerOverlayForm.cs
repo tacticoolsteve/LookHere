@@ -586,6 +586,12 @@ internal sealed class ViewerOverlayForm : Form
         string? id = root.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
         if (!ReadNormalized(root, "x", out double x) || !ReadNormalized(root, "y", out double y)) return;
         var color = id != null && _peers.TryGetValue(id, out var peer) ? peer.Color : ColorUtil.Blurple;
+        if (id == _selfId) return;
+        ShowPing(x, y, color);
+    }
+
+    private void ShowPing(double x, double y, System.Drawing.Color color)
+    {
         if (_pings.Count >= 48) _pings.RemoveAt(0);
         _pings.Add(new PingState { X = x, Y = y, Color = color, StartMs = _clock.ElapsedMilliseconds, ViewerLayer = true });
         EnsureAnimation();
@@ -701,7 +707,8 @@ internal sealed class ViewerOverlayForm : Form
                 if (mouseDown && !_mouseWasDown)
                 {
                     _pingSeq = (_pingSeq + 1) % 1_000_000;
-                    SendViewer(new Dictionary<string, object?> { ["t"] = "ping", ["x"] = x, ["y"] = y, ["n"] = _pingSeq });
+                    if (SendViewer(new Dictionary<string, object?> { ["t"] = "ping", ["x"] = x, ["y"] = y, ["n"] = _pingSeq }))
+                        ShowPing(nx, ny, _selfColor);
                 }
             }
             else if (_ringVisible && now >= _ringExpiresAt)

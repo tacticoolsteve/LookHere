@@ -441,13 +441,17 @@ public partial class MainWindow
             string userId = stream.UserId;
             bool watching = s.ViewerMode == "auto" && s.WatchingOwnerId == userId;
             var line = new DockPanel { Margin = new Thickness(0, 4, 0, 4) };
-            var button = ActionButton(watching ? "Watching" : "Watch", () => manager.WatchOwner(userId), !watching);
-            button.IsEnabled = !watching;
+            bool selected = s.SelectedOwners.Contains(userId);
+            var button = selected
+                ? ActionButton("Remove", () => manager.UnwatchOwner(userId))
+                : ActionButton(watching ? "Watching" : "Watch", () => manager.WatchOwner(userId), !watching);
+            button.IsEnabled = selected || !watching;
             DockPanel.SetDock(button, Dock.Right);
             if (s.WatchMode != "focus") line.Children.Add(button);
             var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) };
             text.Children.Add(Label(stream.Handle ?? (stream.Name == "Member" ? "Discord stream · " + userId[^Math.Min(4, userId.Length)..] : stream.Name), 14, "fg", true));
-            text.Children.Add(Label(watching ? "Live stream" : "Sharing now", 13, "dim"));
+            bool connected = watching && s.ViewerStatus == "watching";
+            text.Children.Add(Label(connected ? "Watching" : selected ? "Selected" : "Sharing now", 13, connected ? "live" : "dim"));
             var avatar = Avatar(stream.Handle ?? stream.Name, stream.AvatarUrl);
             DockPanel.SetDock(avatar, Dock.Left);
             line.Children.Add(avatar);

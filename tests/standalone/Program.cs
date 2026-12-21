@@ -19,30 +19,51 @@ try
     var screen = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
     var bounds = new Area(screen.X + 10, screen.Y + 10, 640, 360);
     var target = new FocusedTile(1, monitor ? "B" : "A", bounds);
+    var alternate = target with { Name = "C" };
+    var switched = false;
+    var removed = false;
     var chosen = new HashSet<string>();
     var reported = new HashSet<string>();
-    for (int i = 0; i < 250; i++)
+    for (int i = 0; i < 450; i++)
     {
         await Task.Delay(200);
         var s = manager.Snapshot;
         if (monitor && s.WatchMode != "monitor") throw new Exception("New installation must default to monitor");
-        if (s.InLobby && s.OtherStreams.Count > 0 && s.HostConnected && chosen.Add(s.HostLobbyName))
+        if (s.InLobby && s.OtherStreams.Count == 2 && s.HostConnected && chosen.Add(s.HostLobbyName))
         {
             if (monitor)
             {
                 if (s.ViewerActive) throw new Exception("Joined without an explicit choice");
                 manager.WatchOwner("B");
+                manager.WatchOwner("C");
+                switched = removed = false;
                 await Task.Delay(700);
                 if (manager.Snapshot.ViewerWatching || manager.Snapshot.ViewerStatus != "focus")
                     throw new Exception("A viewer token was requested before Discord showed the video");
             }
         }
-        if (s.InLobby) manager.SetFocus(target);
-        if (s.HostConnected && s.ViewerStatus == "watching" && s.ViewerCount == 1
+        if (monitor && s.ViewerStatus == "watching" && s.WatchingOwnerId == "B" && !switched)
+        {
+            if (s.SelectedOwners.Length != 2) throw new Exception("Expected two selections");
+            switched = true;
+        }
+        if (monitor && switched && !removed && s.WatchingOwnerId == "C" && s.ViewerStatus == "watching")
+        {
+            manager.UnwatchOwner("C");
+            await Task.Delay(500);
+            manager.SetFocus(alternate);
+            await Task.Delay(400);
+            if (manager.Snapshot.ViewerWatching || manager.Snapshot.SelectedOwners.Contains("C"))
+                throw new Exception("Removed streamer still receives focus");
+            removed = true;
+        }
+        if (s.InLobby) manager.SetFocus(monitor && switched && !removed ? alternate : target);
+        if (s.HostConnected && s.ViewerStatus == "watching" &&
+            (!monitor || (removed && s.WatchingOwnerId == "B" && s.ViewerCount == 2))
             && reported.Add(s.HostLobbyName)) Console.WriteLine(s.HostLobbyName);
         if (reported.Count == 3)
         {
-            await Task.Delay(2000);
+            await Console.In.ReadLineAsync();
             return 0;
         }
     }

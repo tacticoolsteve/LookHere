@@ -1,7 +1,5 @@
-LookHere 0.4.3 for Windows x64
+LookHere 0.5.0 for Windows x64
 
-- Refreshed Streams with responsive side-by-side sharing and watching panels, connected viewers, Discord avatars, and separate session status.
-- Branded Windows executable and installer icons.
-- Hold the pointer hotkey and middle-click to ping.
+With Whole Monitor selected, click Watch beside each friend you want to help. Enlarge one of their streams in Discord to point there. Use Remove for one friend or Stop All to clear the list. Only the enlarged selected stream receives your pointer.
 
-Install LookHere-Setup.exe or use Check For Updates. Discord avatar support requires the updated relay.
+Hold your pointing key and middle-click to see a local ping ripple. Discord Focus follows recognized streams automatically. Custom Region and lobby codes use one target at a time.

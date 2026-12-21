@@ -133,15 +133,17 @@ public partial class MainWindow
 
             // ---- Watch ----
             string streamsKey = string.Join("|", s.OtherStreams.Select(x => x.UserId + "=" + x.Name + "=" + x.Handle + "=" + x.AvatarUrl + "=" + x.Ready))
-                + "#" + s.WatchMode + "#" + s.WatchingOwnerId + "#" + s.ViewerMode;
+                + "#" + s.WatchMode + "#" + s.WatchingOwnerId + "#" + s.ViewerMode
+                + "#" + string.Join(",", s.SelectedOwners) + "#" + (s.ViewerStatus == "watching");
             if (streamsKey != sStreamsKey)
             {
                 sStreamsKey = streamsKey;
                 RebuildStreams(s);
             }
             sLiveRow!.Visibility = Shown(s.InLobby);
-            sNextStreamButton!.Visibility = Shown(s.WatchMode != "focus" && s.OtherStreams.Count > 1 && s.AutoLobby && !s.PluginActive);
+            sNextStreamButton!.Visibility = Shown(s.WatchMode == "region" && s.OtherStreams.Count > 1 && s.AutoLobby && !s.PluginActive);
 
+            sStopWatchButton!.Content = s.SelectedOwners.Length > 1 ? "Stop All" : "Stop Watching";
             string watchText;
             string watchError = "";
             bool showStop = false;
@@ -152,7 +154,7 @@ public partial class MainWindow
                 bool manual = s.ViewerMode == "manual";
                 watchText = s.ViewerStatus switch
                 {
-                    "focus" => "Enlarge the selected stream in Discord on the chosen monitor.",
+                    "focus" => s.SelectedOwners.Length > 1 ? "Enlarge any selected stream in Discord to point." : "Enlarge the selected stream in Discord on the chosen monitor.",
                     "waiting" => "Connecting to " + name + "… Check that their LookHere sharing is on.",
                     "joining" => (manual ? "Looking for lobby " : "Joining ") + name + "…",
                     "connecting" => (manual ? "Joining lobby " : "Connecting to ") + name + "…",
