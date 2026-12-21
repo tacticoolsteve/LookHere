@@ -62,7 +62,7 @@ static class Test
         File.Delete(Install.Patcher);
         File.WriteAllText(Install.Overlay, "corrupt");
         Apply();
-        Assert(File.Exists(Install.Patcher) && Install.VersionOf("overlay") == "0.3.1", "repair");
+        Assert(File.Exists(Install.Patcher) && Install.VersionOf("overlay") == "0.3.2", "repair");
         File.WriteAllText(Install.Overlay, "old");
         File.AppendAllText(Path.Combine(Install.App, "Plugin.zip"), "corrupt");
         try { Apply(); throw new Exception("Corrupt download accepted"); }
@@ -159,6 +159,14 @@ static class Test
         Assert(lobbyInfo != null && Standalone.LobbyLabel(lobbyInfo) == "Guild / Voice" && Standalone.IsStreaming(lobbyInfo, "u1") && !Standalone.IsStreaming(lobbyInfo, "u2")
             && Standalone.PickStream(lobbyInfo, "u2", "u1")?.UserId == "u1" && Standalone.PickStream(lobbyInfo, "u1", null) == null
             && Standalone.NextStream(lobbyInfo, "u2", "u1")?.UserId == "u1" && RelayApi.ParseLobby(JsonNode.Parse("""{"guildId":"g1","channelId":""}""")) == null, "Discord lobby parsing and stream choice");
+        var big = new FocusedTile(1, "friend", new Area(3069, 113, 1280, 719));
+        var small = new FocusedTile(1, "someone", new Area(2946, 839, 132, 113));
+        Assert(FocusedTile.Largest([small, big]) == big && FocusedTile.Largest([big, big]) == null
+            && FocusedTile.Largest([small]) == null && FocusedTile.Largest([big with { Name = "" }, small]) == null,
+            "focus ignores thumbnails, equal grids and cameras");
+        var focusedLobby = lobbyInfo! with { Streams = [new LobbyStream("a", "Member", "friend"), new LobbyStream("b", "Friend", "another")] };
+        Assert(big.Match(focusedLobby, "b")?.UserId == "a" && big.Match(focusedLobby, "a") == null
+            && small.Match(focusedLobby, "b") == null, "match verified handle, exclude self and unrelated streams");
         var viewerPayload = StartupPayload.Parse(JsonSerializer.Serialize(new
         {
             wsUrl = Relay.WebSocketUrl, monitor = 1,

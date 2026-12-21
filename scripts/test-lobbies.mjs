@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import assert from "node:assert/strict";
 
 let change, channelId = "First";
-const streams = ["A", "B"].map(userId => ({ userId, name: userId }));
+const streams = ["A", "B"].map(userId => ({ userId, name: userId, handle: userId }));
 const discord = {
     configured: true, clientId: "12345678", botReady: () => true,
     verifyUser: async token => ({ id: token[0], username: token[0] }),

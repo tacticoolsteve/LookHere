@@ -79,6 +79,11 @@ public partial class MainWindow : Window
         Theme();
     }
 
+    TextBlock? homeStandalone;
+    string HomeStatus(StandaloneSnapshot snap) => snap.SignedIn ? "Signed in as " + snap.AccountName
+        : snap.OverlayRunning ? "Overlay running"
+        : !OverlayInstalled ? "Desktop overlay not installed yet" : "Works without Vencord";
+
     void OnManagerChanged()
     {
         if (preview) return;
@@ -88,7 +93,7 @@ public partial class MainWindow : Window
             {
                 if (preview || busy || !IsLoaded) return;
                 if (page == 1) ApplyStandalone(manager.Snapshot);
-                else if (page == 0) ShowPage(0);
+                else if (page == 0 && homeStandalone != null) homeStandalone.Text = HomeStatus(manager.Snapshot);
             }));
         }
         catch (InvalidOperationException) { }
@@ -134,16 +139,18 @@ public partial class MainWindow : Window
         return content;
     }
 
-    void Row(StackPanel box, string title, string detail, FrameworkElement control)
+    TextBlock Row(StackPanel box, string title, string detail, FrameworkElement control)
     {
         var dock = new DockPanel { Margin = new Thickness(0, 6, 0, 6) };
         DockPanel.SetDock(control, Dock.Right);
         dock.Children.Add(control);
         var text = new StackPanel { Margin = new Thickness(0, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center };
         text.Children.Add(Label(title, 15, "fg", true));
-        if (detail.Length > 0) text.Children.Add(Label(detail, 13, "dim"));
+        var description = Label(detail, 13, "dim");
+        if (detail.Length > 0) text.Children.Add(description);
         dock.Children.Add(text);
         box.Children.Add(dock);
+        return description;
     }
 
     void Toggle(StackPanel box, string text, bool value, Action<bool> change)
@@ -257,12 +264,7 @@ public partial class MainWindow : Window
         var box = Card();
         Row(box, "Discord", discord == null ? "Desktop app not detected" : discord.Name + "  " + discord.Version,
             ActionButton(discord == null ? "Get Discord" : "Launch", Launch));
-        var snap = manager.Snapshot;
-        string standaloneDetail = snap.SignedIn ? "Signed in as " + snap.AccountName
-            : snap.OverlayRunning ? "Overlay running"
-            : !OverlayInstalled ? "Desktop overlay not installed yet"
-            : "Works without Vencord";
-        Row(box, "Standalone", standaloneDetail, ActionButton("Open", () => ShowPage(1), true));
+        homeStandalone = Row(box, "Standalone", HomeStatus(manager.Snapshot), ActionButton("Open", () => ShowPage(1), true));
         Row(box, "Desktop overlay", Installed("overlay") + "   ·   " + (Enabled ? "Automatic" : "Manual"),
             ActionButton("Configure", () => ShowPage(3)));
         Row(box, "LookHere plugin (optional)", Installed("plugin") + "   ·   Vencord " + Install.VencordVersion(discord),
@@ -406,6 +408,7 @@ public partial class MainWindow : Window
         if (args.Contains("--rollback")) Notice.Text = "Launcher update failed. Restored the previous build.";
         if (!args.Contains("--updated")) try { File.Delete(Path.Combine(Install.App, "LookHereUpdater.exe")); } catch (IOException) { }
         manager.Start();
+        _ = Task.Run(() => DiscordTiles.Follow(manager, lifetime.Token));
         Health();
         Check(!args.Contains("--rollback"));
     }

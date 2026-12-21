@@ -1,10 +1,10 @@
-# LookHere 0.3.1
+# LookHere 0.3.2 preview
 
 Point at a friend's Discord stream with **Left Shift**. The streamer sees your cursor over their shared screen or window. Other LookHere viewers see it in Discord. A click sends a visual ping. You never control the streamer's mouse.
 
 LookHere works **standalone** with the official Discord client. Vencord is optional.
 
-**Rollout:** Check [relay health](https://lookhere-relay.onrender.com/health). Until version 0.3.1 is deployed and both configured and botReady are true, use manual lobby codes. Older relays may lack aspect fitting. Update the launcher and overlay together. See [Discord and Render setup](DISCORD-SETUP.md).
+**Preview rollout** — The published 0.3.1 app lacks Discord focus. Use the matching 0.3.2 launcher and overlay. Automatic username matching needs the 0.3.2 relay. With an older relay, use a private lobby code. See [Discord and Render setup](DISCORD-SETUP.md).
 
 [Download LookHere-Setup.exe](https://github.com/tacticoolsteve/LookHere/releases/latest/download/LookHere-Setup.exe) · [All releases and checksums](https://github.com/tacticoolsteve/LookHere/releases) · [Changelog](CHANGELOG.md)
 
@@ -20,6 +20,15 @@ LookHere works **standalone** with the official Discord client. Vencord is optio
 The portable ZIP skips the shortcut and Windows installer steps. Extract the whole folder to a writable location. The individual EXEs, Plugin.zip and manifest.json in Releases are updater assets. The launcher always uses the official relay at `https://lookhere-relay.onrender.com/`.
 
 ## Standalone mode (no Vencord)
+
+### Follow the large Discord video
+
+1. Pick **Discord focus** in **Standalone → Watch area → Area**. New profiles use it by default. Existing monitor and region choices are preserved.
+2. Both people sign in and enable automatic lobbies. The streamer selects the monitor or window being shared.
+3. Click a stream in Discord so it becomes larger than the thumbnails. Wait for LookHere to connect, then hold **Left Shift** over the picture. Click to ping. Releasing Shift hides the ring. Choose another large stream to switch.
+4. For a manual code, enlarge the host's video first. The code fixes the recipient. The first detected large stream is used for placement. To switch hosts, stop watching and enter their code.
+
+The launcher reads the English call tile accessibility labels and screen rectangles locally using Windows UI Automation. No screenshots are taken. Automatic mode uses the signed-in streamer's Discord username from the relay. It skips ambiguous grids, cameras and unverified names. If a tile cannot be read, use **Custom region** with **Watch**. Keep Discord at normal video zoom.
 
 - **Discord sign-in** — On the **Standalone** tab, choose **Sign in**. Your browser opens Discord's consent page and returns to `http://127.0.0.1:47800/callback` on your PC. LookHere stores the resulting token with Windows DPAPI for your Windows user only. No client secret is used.
 - **Automatic lobbies** — With *Find my voice channel and match streams automatically* on, LookHere asks the relay's Discord bot for your voice channel. When you start a stream (Go Live), LookHere becomes the host for that stream's lobby. When someone else in the channel is live, LookHere watches their stream. Changing voice channels, starting another stream or stopping the stream switches or ends the session automatically. The share and watch areas are chosen on the Standalone tab: a whole monitor, a chosen window or a custom region.
@@ -37,7 +46,7 @@ Discord's official APIs do not tell LookHere which window or screen a stream sho
 | Window | Your stream shows one whole window. LookHere uses the visible window frame (title bar and borders included). |
 | Custom region | Your stream shows a cropped area. Select exactly the rectangle the stream shows. |
 
-Viewers choose the watch area: the whole monitor that shows the Discord stream, or a custom region drawn around the video picture. When the host reports the stream's aspect ratio, the viewer layer fits pointers into the letterboxed video inside the watch area. If pointers are offset, reselect the region around the video or share the whole monitor. Do not use cropping or borders encoded inside the stream video with region mode.
+For manual placement, viewers choose the whole monitor that shows the Discord stream, or a custom region drawn around the video picture. When the host reports the stream's aspect ratio, the viewer layer fits pointers into the letterboxed video inside the watch area. If pointers are offset, reselect the region around the video or share the whole monitor. Do not use cropping or borders encoded inside the stream video with region mode.
 
 ### Discord API limits
 
@@ -48,7 +57,7 @@ Viewers choose the watch area: the whole monitor that shows the Discord stream, 
 
 ### Relay setup for automatic lobbies
 
-The official relay at `https://lookhere-relay.onrender.com/` is configured automatically by the launcher and overlay. Automatic voice lobbies need relay **0.3.1** with these environment variables:
+The official relay at `https://lookhere-relay.onrender.com/` is configured automatically by the launcher and overlay. Automatic voice lobbies with focus matching need relay **0.3.2** with these environment variables:
 
 - `DISCORD_CLIENT_ID` — the Discord application's client ID (public clients use PKCE, no secret).
 - `DISCORD_BOT_TOKEN` — a bot token from the same Discord Developer Portal application.

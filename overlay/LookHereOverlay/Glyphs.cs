@@ -138,12 +138,16 @@ internal static class Glyphs
     /// <summary>Local-only ring around the standalone viewer's cursor while pointing. Never sent to anyone.</summary>
     public static void DrawSelfRing(Graphics graphics, float cx, float cy, Color color, float scale)
     {
-        float radius = 9f * scale;
-        using var halo = new Pen(Color.FromArgb(70, 0, 0, 0), Math.Max(4f, 5.5f * scale));
-        graphics.DrawEllipse(halo, cx - radius, cy - radius, radius * 2f, radius * 2f);
-        using var ring = new Pen(color, Math.Max(2f, 2.6f * scale));
-        graphics.DrawEllipse(ring, cx - radius, cy - radius, radius * 2f, radius * 2f);
-        float dot = 2.2f * scale;
+        scale = Math.Clamp(scale, 1f, 1.8f);
+        float radius = 14f * scale;
+        var circle = new RectangleF(cx - radius, cy - radius, radius * 2, radius * 2);
+        using var halo = new Pen(Color.FromArgb(190, Color.Black), 5f * scale);
+        using var rim = new Pen(Color.White, 3.2f * scale);
+        using var ring = new Pen(color, 2.2f * scale);
+        graphics.DrawEllipse(halo, circle);
+        graphics.DrawEllipse(rim, circle);
+        graphics.DrawEllipse(ring, circle);
+        float dot = 2f * scale;
         using var center = new SolidBrush(color);
         graphics.FillEllipse(center, cx - dot, cy - dot, dot * 2f, dot * 2f);
     }

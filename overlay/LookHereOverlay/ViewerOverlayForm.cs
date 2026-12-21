@@ -103,7 +103,7 @@ internal sealed class ViewerOverlayForm : Form
 
         _animTimer = new System.Windows.Forms.Timer { Interval = 16 };
         _animTimer.Tick += (_, _) => OnAnimationTick();
-        _inputTimer = new System.Windows.Forms.Timer { Interval = 33 };
+        _inputTimer = new System.Windows.Forms.Timer { Interval = 16 };
         _inputTimer.Tick += (_, _) => OnInputTick();
     }
 
@@ -625,7 +625,7 @@ internal sealed class ViewerOverlayForm : Form
         try
         {
             var hwnd = GetForegroundWindow();
-            if (hwnd == 0 || GetAncestor(WindowFromPoint(point), 2) != hwnd) return false;
+            if (hwnd == 0 || (_viewer.FocusWindow != 0 && hwnd != _viewer.FocusWindow) || GetAncestor(WindowFromPoint(point), 2) != hwnd) return false;
             GetWindowThreadProcessId(hwnd, out uint pid);
             if (pid == 0) return false;
             long now = _clock.ElapsedMilliseconds;
@@ -678,7 +678,7 @@ internal sealed class ViewerOverlayForm : Form
         {
             double x = Math.Round(nx * 10000) / 10000;
             double y = Math.Round(ny * 10000) / 10000;
-            bool moved = !_shown || x != _lastSentX || y != _lastSentY;
+            bool moved = !_shown || now - _lastSendMs >= _cursorTimeoutMs / 2 || x != _lastSentX || y != _lastSentY;
             if (moved)
             {
                 _pendingX = x;
@@ -710,7 +710,7 @@ internal sealed class ViewerOverlayForm : Form
                 if (mouseDown && !_mouseWasDown)
                 {
                     _pingSeq = (_pingSeq + 1) % 1_000_000;
-                    SendViewer(new Dictionary<string, object?> { ["t"] = "ping", ["x"] = _lastSentX, ["y"] = _lastSentY, ["n"] = _pingSeq });
+                    SendViewer(new Dictionary<string, object?> { ["t"] = "ping", ["x"] = x, ["y"] = y, ["n"] = _pingSeq });
                 }
             }
             else if (_ringVisible && now >= _ringExpiresAt)

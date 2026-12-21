@@ -292,14 +292,14 @@ public partial class MainWindow
         var watchAreaTitle = Label("Watch area", 14, "fg", true);
         watchAreaTitle.Margin = new Thickness(0, 12, 0, 0);
         box.Children.Add(watchAreaTitle);
-        sWatchModeCombo = StandaloneCombo(["Whole monitor", "Custom region"], i => manager.SetPref("watchMode", i == 0 ? "monitor" : "region"));
+        sWatchModeCombo = StandaloneCombo(["Discord focus", "Whole monitor", "Custom region"], i => manager.SetPref("watchMode", i == 0 ? "focus" : i == 1 ? "monitor" : "region"));
         StandaloneRow(box, "Area", "Where the Discord stream video is shown.", sWatchModeCombo);
         sWatchMonitorCombo = StandaloneCombo(ScreenLabels(), i => manager.SetPref("watchMonitor", JsonValue.Create(i + 1)));
         sWatchMonitorRow = StandaloneRow(box, "Monitor", "The display with the stream.", sWatchMonitorCombo);
         var watchRegion = ActionRow(box, "Custom region", "Select area", PickWatchRegion);
         sWatchRegionRow = watchRegion.Row;
         sWatchRegionText = watchRegion.Detail;
-        var watchNote = Label("Pointers appear over the watch area. Use Discord fullscreen on that monitor or draw a region around the video. Pointing works while Discord is the active window.", 13, "dim");
+        var watchNote = Label("Click a stream in Discord to enlarge it, then hold Left Shift over the video. Use Custom region if the stream name or layout cannot be detected.", 13, "dim");
         watchNote.Margin = new Thickness(0, 6, 0, 0);
         box.Children.Add(watchNote);
 
@@ -388,9 +388,9 @@ public partial class MainWindow
             var button = ActionButton(watching ? "Watching" : "Watch", () => manager.WatchOwner(userId), !watching);
             button.IsEnabled = !watching;
             DockPanel.SetDock(button, Dock.Right);
-            line.Children.Add(button);
+            if (s.WatchMode != "focus") line.Children.Add(button);
             var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) };
-            text.Children.Add(Label(stream.Name, 14, "fg", true));
+            text.Children.Add(Label(stream.Handle ?? (stream.Name == "Member" ? "Discord stream · " + userId[^Math.Min(4, userId.Length)..] : stream.Name), 14, "fg", true));
             text.Children.Add(Label(watching ? "Live stream" : "Sharing now", 13, "dim"));
             line.Children.Add(text);
             sStreamsPanel.Children.Add(line);

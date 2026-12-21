@@ -136,6 +136,7 @@ internal sealed class WatchIntent
     public string Label = "";
     public DateTime NextJoinAt = DateTime.MinValue;
     public string? LastError;
+    public string? FocusName;
     public int Attempt;
 }
 
@@ -169,7 +170,19 @@ internal sealed partial class StandaloneManager : IDisposable
     private int _sharePid;
     private string _shareTitle = "";
     private Area? _shareRegion;
-    private string _watchMode = "monitor";
+    private string _watchMode = "focus";
+    private FocusedTile? _focus;
+    public void SetFocus(FocusedTile? tile) => Post(() =>
+    {
+        if (_manualWatch != null && tile != null)
+        {
+            _manualWatch.FocusName ??= tile.Name;
+            if (_manualWatch.FocusName != tile.Name) tile = null;
+        }
+        if (_focus == tile) return;
+        _focus = tile;
+        Publish();
+    });
     private int _watchMonitor = 1;
     private Area? _watchRegion;
 
@@ -207,6 +220,7 @@ internal sealed partial class StandaloneManager : IDisposable
     private ViewerSession? _viewer;
     private int _viewerGen;
     private WatchIntent? _manualWatch;
+    private LobbyStream? _waitingFor;
     private DateTime _nextAutoViewerAt = DateTime.MinValue;
     private string _autoWatchPausedFor = "";
     private string? _viewerNotice;
@@ -241,7 +255,7 @@ internal sealed partial class StandaloneManager : IDisposable
             _sharePid = PrefInt(prefs, "sharePid", 0);
             _shareTitle = PrefString(prefs, "shareTitle", "");
             _shareRegion = Area.FromJson(prefs["shareRegion"]);
-            _watchMode = PrefMode(prefs, "watchMode", "monitor");
+            _watchMode = PrefString(prefs, "watchMode", "focus");
             _watchMonitor = Math.Clamp(PrefInt(prefs, "watchMonitor", 1), 1, 16);
             _watchRegion = Area.FromJson(prefs["watchRegion"]);
         }
@@ -402,8 +416,15 @@ internal sealed partial class StandaloneManager : IDisposable
         // ---- Automatic or manual watching ----
         LobbyStream? pick = null;
         if (_autoLobby && !pluginActive && _botReady && _lobby != null && _userId != null && _autoWatchPausedFor.Length == 0)
-            pick = Standalone.PickStream(_lobby, _userId, _preferredOwner);
+            pick = _watchMode == "focus" ? _focus?.Match(_lobby, _userId) : Standalone.PickStream(_lobby, _userId, _preferredOwner);
 
+        if (_manualWatch != null) pick = null;
+        if (_waitingFor != pick)
+        {
+            _waitingFor = pick;
+            _nextAutoViewerAt = now;
+            dirty = true;
+        }
         if (_manualWatch == null)
         {
             if (_viewer != null && _viewer.Auto)
@@ -485,7 +506,7 @@ internal sealed partial class StandaloneManager : IDisposable
                 case "sharePid": _sharePid = IntOf(clone, 0); break;
                 case "shareTitle": _shareTitle = clone?.ToString() ?? ""; break;
                 case "shareRegion": _shareRegion = Area.FromJson(clone); break;
-                case "watchMode": _watchMode = clone?.ToString() == "region" ? "region" : "monitor"; break;
+                case "watchMode": _watchMode = clone?.ToString() switch { "region" => "region", "monitor" => "monitor", _ => "focus" }; _focus = null; break;
                 case "watchMonitor": _watchMonitor = Math.Clamp(IntOf(clone, 1), 1, 16); break;
                 case "watchRegion": _watchRegion = Area.FromJson(clone); break;
                 default: return;
@@ -601,6 +622,7 @@ internal sealed partial class StandaloneManager : IDisposable
         _codeError = null;
         _viewerNotice = null;
         _message = null;
+        _focus = null;
         _manualWatch = new WatchIntent { Key = key, Label = Standalone.FormatLobbyCode(key), NextJoinAt = DateTime.UtcNow };
         Publish();
     });
@@ -686,7 +708,7 @@ internal sealed partial class StandaloneManager : IDisposable
         if (lobby == null) return "";
         return lobby.GuildId + ":" + lobby.ChannelId
             + ":" + string.Join(",", lobby.Members.Select(m => m.Id + (m.Streaming ? "*" : "") + "=" + m.Name))
-            + ":" + string.Join(",", lobby.Streams.Select(s => s.UserId + "=" + s.Name));
+            + ":" + string.Join(",", lobby.Streams.Select(s => s.UserId + "=" + s.Name + "=" + s.Handle));
     }
 
     private static bool PluginActive()
@@ -804,13 +826,13 @@ internal sealed partial class StandaloneManager : IDisposable
             ViewerCount = host?.Viewers.Count ?? 0,
             PointingCount = host?.PointingCount ?? 0,
             InviteOnly = _inviteOnly,
-            ViewerActive = viewer != null || _manualWatch != null,
+            ViewerActive = viewer != null || _manualWatch != null || _waitingFor != null,
             ViewerWatching = viewerWatching,
-            ViewerStatus = viewerStatus,
+            ViewerStatus = _manualWatch != null && _watchMode == "focus" && _focus == null ? "focus" : viewer == null && _waitingFor != null ? "waiting" : viewerStatus,
             ViewerError = viewerError,
-            ViewerMode = _manualWatch != null ? "manual" : (viewer?.Auto == true ? "auto" : ""),
-            WatchingName = viewer?.StreamName ?? _manualWatch?.Label ?? "",
-            WatchingOwnerId = viewer?.OwnerId,
+            ViewerMode = _manualWatch != null ? "manual" : (viewer?.Auto == true || _waitingFor != null ? "auto" : ""),
+            WatchingName = viewer?.StreamName ?? _waitingFor?.Name ?? _manualWatch?.Label ?? "",
+            WatchingOwnerId = viewer?.OwnerId ?? _waitingFor?.UserId,
             CodeRequired = viewer?.CodeRequired ?? false,
             CanPoint = viewer?.CanPoint ?? false,
             VerifyingCode = _verifyBusy,

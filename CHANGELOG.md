@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.2 preview
+
+- Follow the largest Discord stream on any monitor using Windows accessibility labels. Match the focused tile to the streamer's verified Discord username when the updated relay is running.
+- Keep the high-contrast ring visible while holding Shift. Use the current cursor location for pings.
+- Preserve the selected stream during retries and update the home status without rebuilding the page.
+- Keep whole-monitor, region and manual code options. Focus mode expects English call tile labels and an enlarged video.
+
 ## 0.3.1 - Standalone lobby access and simultaneous streams
 
 - The overlay owns the viewer connection and reports status to the launcher. Sharing and watching can run together without replacing the viewer socket.

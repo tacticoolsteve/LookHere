@@ -123,6 +123,7 @@ internal sealed class StartupPayload
             Area = area,
             Aspect = aspect,
             HotkeyVk = hotkey,
+            FocusWindow = el.TryGetProperty("focusWindow", out var handle) && handle.ValueKind == JsonValueKind.Number ? handle.GetInt64() : 0,
             RequireDiscordFocus = requireFocus
         };
     }
@@ -144,6 +145,7 @@ internal sealed class ViewerLayer
     public Rectangle Area { get; init; }
     public double? Aspect { get; init; }
     public int HotkeyVk { get; init; } = 0xA0;
+    public long FocusWindow { get; init; }
     public bool RequireDiscordFocus { get; init; } = true;
 }
 

@@ -159,7 +159,7 @@ test("health and service endpoints are UptimeRobot compatible", async t => {
     const body = await health.json();
     assert.equal(body.status, "ok");
     assert.equal(body.service, "lookhere-relay");
-    assert.equal(body.version, "0.3.1");
+    assert.equal(body.version, "0.3.2");
     assert.equal(body.sessions, 0);
     assert.equal(body.connections, 0);
 
@@ -701,7 +701,7 @@ test("Discord endpoints stay off and safe without configuration", async t => {
     assert.deepEqual(lobby.json, { configured: false, botReady: false, lobby: null });
     const root = await (await fetch(`${base}/`)).json();
     assert.equal(root.discord, false);
-    assert.equal(root.version, "0.3.1");
+    assert.equal(root.version, "0.3.2");
 });
 
 test("Discord lobby matches users with a verified OAuth token", async t => {
@@ -850,7 +850,7 @@ test("voice grants are role-bound and single use, channel moves revoke sockets, 
     let change = () => {};
     const { base, wsUrl } = await startRelay(t, { discord: {
         configured: true, clientId: "12345678", botReady: () => online,
-        verifyUser: async token => ({ id: token.split(".")[0]!, username: "Sam" }),
+        verifyUser: async token => ({ id: token.split(".")[0]!, username: "Sam", handle: "handle_" + token.split(".")[0] }),
         lobbyFor: id => directory.lobbyFor(id), onChange: fn => { change = fn; }, close: async () => {}
     } });
     const poll = async (id: string) => (await post(base, "/api/discord/lobby", {},
@@ -860,6 +860,8 @@ test("voice grants are role-bound and single use, channel moves revoke sockets, 
         { discoveryKey: key }, { authorization: "Bearer " + grant });
     const host = await poll("owner1");
     const viewer = await poll("viewer");
+    assert.equal(viewer.lobby.streams[0].handle, "handle_owner1");
+    assert.equal(viewer.lobby.streams[0].name, "handle_owner1");
     assert.equal((await request(viewer.viewerGrant, false)).status, 403);
     assert.equal((await request(viewer.viewerGrant)).status, 404);
     const created = await request(host.hostGrant, false);

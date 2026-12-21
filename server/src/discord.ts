@@ -21,6 +21,7 @@ import { WebSocket } from "ws";
 export interface DiscordUser {
     id: string;
     username: string;
+    handle?: string;
     expires?: number;
 }
 
@@ -31,6 +32,7 @@ export interface LobbyMember {
 }
 
 export interface LobbyStream {
+    handle?: string;
     userId: string;
     name: string;
 }
@@ -442,7 +444,7 @@ export async function verifyDiscordToken(
         const username = typeof body.global_name === "string" && body.global_name.trim()
             ? body.global_name.trim()
             : typeof body.username === "string" && body.username.trim() ? body.username.trim() : "Discord user";
-        return { id: body.id, username: username.slice(0, 64), expires: Date.parse(auth.expires) };
+        return { id: body.id, username: username.slice(0, 64), handle: typeof body.username === "string" ? body.username : undefined, expires: Date.parse(auth.expires) };
     } catch {
         throw new Error("Discord unavailable");
     }

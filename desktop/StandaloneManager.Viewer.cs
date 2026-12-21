@@ -331,7 +331,7 @@ internal sealed partial class StandaloneManager
         session.WsUrl = joined.WsUrl;
         session.CanPoint = joined.CanPoint;
         session.CodeRequired = joined.CodeRequired;
-        if (session.Auto && joined.CodeRequired) _nextLobbyAt = DateTime.MinValue;
+        if (session.Auto && (joined.CodeRequired || _watchMode == "focus")) _nextLobbyAt = DateTime.MinValue;
         session.State = "connecting";
         session.Error = null;
         _codeError = null;

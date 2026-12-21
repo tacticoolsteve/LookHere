@@ -823,6 +823,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
     // have no access to these sessions, even when all Discord IDs are known.
     const grants = new Map<string, Grant>();
     const leases = new Map<string, number>();
+    const handles = new Map<string, string>();
     function issueGrant(grant: Grant): string {
         const token = randomBytes(32).toString("base64url");
         if (grants.size >= 4096) grants.delete(grants.keys().next().value!);
@@ -873,13 +874,14 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         if (!opts.discord?.botReady()) {
             grants.clear();
             leases.clear();
+            handles.clear();
         }
         reconcileVoice();
     });
     const voiceSweep = setInterval(() => {
         const now = Date.now();
         for (const [key, grant] of grants) if (grant.expires <= now) grants.delete(key);
-        for (const [id, expires] of leases) if (expires <= now) leases.delete(id);
+        for (const [id, expires] of leases) if (expires <= now) { leases.delete(id); handles.delete(id); }
         reconcileVoice();
     }, 5000);
     voiceSweep.unref();
@@ -1108,7 +1110,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             respond(res, 401, { error: "unauthorized" });
             return;
         }
-        let user: { id: string; username: string; } | null = null;
+        let user: { id: string; username: string; handle?: string; } | null = null;
         try {
             user = await discord.verifyUser(match[1]!);
         } catch {
@@ -1129,6 +1131,16 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         if (lobby) {
             const now = Date.now();
             leases.set(user.id, now + 30000);
+            if (user.handle) handles.set(user.id, user.handle);
+            // Only return verified handles of live streamers in the caller's channel.
+            // The Windows accessibility label uses the account handle, not the guild nickname.
+            for (const stream of lobby.streams) {
+                const handle = handles.get(stream.userId);
+                if (handle) {
+                    stream.handle = handle;
+                    if (stream.name === "Member") stream.name = handle;
+                }
+            }
             const base = { userId: user.id, guildId: lobby.guildId, channelId: lobby.channelId, expires: now + 15000 };
             if (lobby.streams.some(s => s.userId === userId)) hostGrant = issueGrant({ ...base, role: "host" });
             viewerGrant = issueGrant({ ...base, role: "viewer" });
@@ -1298,6 +1310,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             clearInterval(voiceSweep);
             grants.clear();
             leases.clear();
+            handles.clear();
             try { void opts.discord?.close(); } catch { /* ignore */ }
             for (const session of [...sessions.values()]) endSession(session, "server_shutdown");
             for (const ws of sockets.keys()) ws.terminate();

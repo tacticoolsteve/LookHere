@@ -187,7 +187,7 @@ internal static class RelayApi
             {
                 string? id = item?["userId"]?.ToString();
                 if (string.IsNullOrEmpty(id)) continue;
-                streams.Add(new LobbyStream(id, item?["name"]?.ToString() ?? "Member"));
+                streams.Add(new LobbyStream(id, item?["name"]?.ToString() ?? "Member", item?["handle"]?.ToString()));
             }
         }
         return new LobbyInfo(guildId, obj["guildName"]?.ToString(), channelId, obj["channelName"]?.ToString(), members, streams);

@@ -36,6 +36,7 @@ internal sealed partial class StandaloneManager
 
     private Area WatchArea()
     {
+        if (_watchMode == "focus" && _focus != null) return _focus.Bounds;
         if (_watchMode == "region" && _watchRegion is Area region && !region.IsEmpty) return region;
         return MonitorArea(_watchMonitor);
     }
@@ -83,6 +84,7 @@ internal sealed partial class StandaloneManager
     {
         bool hostPart = _host != null && _host.State == "connected" && _host.SessionId.Length > 0 && _host.OverlayToken.Length > 0;
         var viewer = _viewer != null && _viewer.SessionId.Length > 0 && _viewer.ViewerToken.Length > 0 ? _viewer : null;
+        if (_watchMode == "focus" && _focus == null) viewer = null;
         if (!hostPart && viewer == null) return "";
 
         JsonObject options;
@@ -123,6 +125,7 @@ internal sealed partial class StandaloneManager
                 ["viewerToken"] = viewer.ViewerToken,
                 ["wsUrl"] = Relay.WebSocketUrl,
                 ["area"] = WatchArea().ToJson(),
+                ["focusWindow"] = _watchMode == "focus" ? _focus?.Hwnd : null,
                 ["hotkeyVk"] = Standalone.VirtualKey(hotkey),
                 ["requireDiscordFocus"] = true
             };

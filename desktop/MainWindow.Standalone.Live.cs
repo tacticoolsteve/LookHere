@@ -109,15 +109,15 @@ public partial class MainWindow
             sShareRegionText!.Text = sharedRegion + "   (pick on monitor " + s.ShareMonitor + ")";
 
             // ---- Watch ----
-            string streamsKey = string.Join("|", s.OtherStreams.Select(x => x.UserId + "=" + x.Name))
-                + "#" + s.WatchingOwnerId + "#" + s.ViewerMode;
+            string streamsKey = string.Join("|", s.OtherStreams.Select(x => x.UserId + "=" + x.Name + "=" + x.Handle))
+                + "#" + s.WatchMode + "#" + s.WatchingOwnerId + "#" + s.ViewerMode;
             if (streamsKey != sStreamsKey)
             {
                 sStreamsKey = streamsKey;
                 RebuildStreams(s);
             }
             sLiveRow!.Visibility = Shown(s.InLobby);
-            sNextStreamButton!.Visibility = Shown(s.OtherStreams.Count > 1 && s.AutoLobby && !s.PluginActive);
+            sNextStreamButton!.Visibility = Shown(s.WatchMode != "focus" && s.OtherStreams.Count > 1 && s.AutoLobby && !s.PluginActive);
 
             string watchText;
             string watchError = "";
@@ -129,6 +129,8 @@ public partial class MainWindow
                 bool manual = s.ViewerMode == "manual";
                 watchText = s.ViewerStatus switch
                 {
+                    "focus" => "Enlarge the lobby host’s stream in Discord to point.",
+                    "waiting" => "Waiting for " + name + " to share with LookHere…",
                     "joining" => (manual ? "Looking for lobby " : "Joining ") + name + "…",
                     "connecting" => (manual ? "Joining lobby " : "Connecting to ") + name + "…",
                     "watching" => (manual ? "Watching lobby " : "Watching ") + name + (s.CanPoint ? "" : "   ·   view only"),
@@ -155,7 +157,7 @@ public partial class MainWindow
             }
             else
             {
-                watchText = s.InLobby ? "Not watching." : "Join a voice channel or enter a lobby code.";
+                watchText = s.WatchMode == "focus" && s.OtherStreams.Count > 0 ? "Enlarge a stream in Discord. If it stays unmatched, use a lobby code." : s.InLobby ? "Not watching." : "Join a voice channel or enter a lobby code.";
             }
             sWatchStatus!.Text = watchText;
             sWatchError!.Text = watchError;
@@ -169,7 +171,8 @@ public partial class MainWindow
             sUnlockCodeButton!.Content = s.VerifyingCode ? "Checking…" : "Unlock pointing";
             sUnlockCodeButton.IsEnabled = !s.VerifyingCode;
 
-            sWatchModeCombo!.SelectedIndex = s.WatchMode == "region" ? 1 : 0;
+            sWatchModeCombo!.SelectedIndex = s.WatchMode == "region" ? 2 : s.WatchMode == "monitor" ? 1 : 0;
+            sWatchMonitorRow!.Visibility = Shown(s.WatchMode != "focus");
             sWatchMonitorCombo!.SelectedIndex = Math.Clamp(s.WatchMonitor - 1, 0, Math.Max(0, sWatchMonitorCombo.Items.Count - 1));
             sWatchRegionRow!.Visibility = Shown(s.WatchMode == "region");
             sWatchRegionText!.Text = s.WatchRegion is Area wr

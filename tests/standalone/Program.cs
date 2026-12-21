@@ -15,6 +15,7 @@ try
         DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeMilliseconds(), "12345678"));
     using var manager = new StandaloneManager(new JsonObject(), () => { });
     manager.Start();
+    manager.SetFocus(new FocusedTile(1, args[0] == "A" ? "B" : "A", new Area(3069, 113, 1280, 719)));
     var reported = new HashSet<string>();
     for (int i = 0; i < 250; i++)
     {

@@ -48,7 +48,7 @@ internal readonly record struct Area(int X, int Y, int Width, int Height)
     }
 }
 
-internal sealed record LobbyStream(string UserId, string Name);
+internal sealed record LobbyStream(string UserId, string Name, string? Handle = null);
 internal sealed record LobbyMember(string Id, string Name, bool Streaming);
 internal sealed record LobbyInfo(string GuildId, string? GuildName, string ChannelId, string? ChannelName, IReadOnlyList<LobbyMember> Members, IReadOnlyList<LobbyStream> Streams);
 internal sealed record DiscordConfigInfo(bool Configured, string? ClientId, bool BotReady);
@@ -187,5 +187,23 @@ internal static class Standalone
         if (candidates.Count == 0) return null;
         int index = candidates.FindIndex(s => s.UserId == currentUserId);
         return candidates[(index + 1) % candidates.Count];
+    }
+}
+
+internal sealed record FocusedTile(long Hwnd, string Name, Area Bounds)
+{
+    public static FocusedTile? Largest(IEnumerable<FocusedTile> tiles)
+    {
+        static long Size(FocusedTile tile) => (long)tile.Bounds.Width * tile.Bounds.Height;
+        var sorted = tiles.OrderByDescending(Size).Take(2).ToArray();
+        if (sorted.Length == 0 || sorted[0].Name.Length == 0 || sorted[0].Bounds.Width < 240
+            || (sorted.Length > 1 && Size(sorted[0]) < 2 * Size(sorted[1]))) return null;
+        return sorted[0];
+    }
+
+    public LobbyStream? Match(LobbyInfo lobby, string self)
+    {
+        var matches = lobby.Streams.Where(s => string.Equals(s.Handle, Name, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        return matches.Length == 1 && matches[0].UserId != self ? matches[0] : null;
     }
 }
