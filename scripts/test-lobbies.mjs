@@ -9,7 +9,7 @@ let change, channelId = "First";
 const streams = ["A", "B"].map(userId => ({ userId, name: userId, handle: userId }));
 const discord = {
     configured: true, clientId: "12345678", botReady: () => true,
-    verifyUser: async token => ({ id: token[0], username: token[0] }),
+    verifyUser: async token => ({ id: token[0], username: token[0], handle: token[0] }),
     lobbyFor: () => ({
         guildId: "guild", channelId, channelName: channelId, streams,
         members: streams.map(({ userId: id, name }) => ({ id, name, streaming: true }))

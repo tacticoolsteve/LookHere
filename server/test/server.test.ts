@@ -858,7 +858,14 @@ test("voice grants are role-bound and single use, channel moves revoke sockets, 
     const key = "vc1_zKY9v_WZ5NeEUFISvVSkRQ";
     const request = (grant: string, join = true) => post(base, "/api/sessions" + (join ? "/join" : ""),
         { discoveryKey: key }, { authorization: "Bearer " + grant });
+    assert.deepEqual((await poll("viewer")).lobby.streams, []);
     const host = await poll("owner1");
+    assert.equal(host.lobby.streams.length, 1);
+    assert.ok(host.hostGrant);
+    directory.apply({ t: "VOICE_STATE_UPDATE", d: { guild_id: "guild9", user_id: "unsigned",
+        channel_id: "chan1", self_stream: true, member: { nick: "Has a nickname" } } });
+    assert.equal((await poll("viewer")).lobby.streams.length, 1);
+    assert.equal(directory.lobbyFor("viewer")?.streams.length, 2);
     const viewer = await poll("viewer");
     assert.equal(viewer.lobby.streams[0].handle, "handle_owner1");
     assert.equal(viewer.lobby.streams[0].name, "handle_owner1");

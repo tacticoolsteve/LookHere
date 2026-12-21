@@ -1126,21 +1126,21 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             return;
         }
         const userId = user.id;
-        const lobby = discord.botReady() ? discord.lobbyFor(userId) : null;
+        let lobby = discord.botReady() ? discord.lobbyFor(userId) : null;
         let hostGrant, viewerGrant;
         if (lobby) {
             const now = Date.now();
             leases.set(user.id, now + 30000);
             if (user.handle) handles.set(user.id, user.handle);
-            // Only return verified handles of live streamers in the caller's channel.
-            // The Windows accessibility label uses the account handle, not the guild nickname.
-            for (const stream of lobby.streams) {
-                const handle = handles.get(stream.userId);
-                if (handle) {
-                    stream.handle = handle;
-                    if (stream.name === "Member") stream.name = handle;
-                }
-            }
+            // Filter only the response. Keep the gateway directory intact for authorization.
+            // Include self immediately so the first poll can start automatic hosting.
+            const streams = lobby.streams
+                .filter(s => s.userId === userId || ((leases.get(s.userId) ?? 0) > now && handles.has(s.userId)))
+                .map(s => {
+                    const handle = handles.get(s.userId);
+                    return handle ? { ...s, handle, name: handle } : s;
+                });
+            lobby = { ...lobby, streams };
             const base = { userId: user.id, guildId: lobby.guildId, channelId: lobby.channelId, expires: now + 15000 };
             if (lobby.streams.some(s => s.userId === userId)) hostGrant = issueGrant({ ...base, role: "host" });
             viewerGrant = issueGrant({ ...base, role: "viewer" });
