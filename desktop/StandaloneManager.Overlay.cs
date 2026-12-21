@@ -118,11 +118,15 @@ internal sealed partial class StandaloneManager
         }
         if (viewer != null)
         {
+            string cursorName;
+            lock (_prefs) cursorName = PrefString(_prefs, "cursorColor", CursorColors.Default);
+            var cursorColor = CursorColors.Palette.GetValueOrDefault(cursorName, CursorColors.Palette[CursorColors.Default]);
             // Aspect is not part of the payload: the viewer layer receives it from the relay (ready/meta).
             root["viewer"] = new JsonObject
             {
                 ["sessionId"] = viewer.SessionId,
                 ["viewerToken"] = viewer.ViewerToken,
+                ["cursorColor"] = cursorColor,
                 ["wsUrl"] = Relay.WebSocketUrl,
                 ["area"] = WatchArea().ToJson(),
                 ["focusWindow"] = _watchMode != "region" ? _focus?.Hwnd : null,

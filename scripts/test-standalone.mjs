@@ -37,8 +37,10 @@ try {
     const lines = createInterface({ input: child.stdout });
     const next = () => once(lines, "line", { signal: AbortSignal.timeout(8000) }).then(([line]) => JSON.parse(line));
     const ready = next();
-    child.stdin.write(JSON.stringify({ wsUrl, ...shared, region: area, viewer: { sessionId, viewerToken, area } }) + "\n");
+    const joined = once(sockets[1], "message", { signal: AbortSignal.timeout(8000) });
+    child.stdin.write(JSON.stringify({ wsUrl, ...shared, region: area, viewer: { sessionId, viewerToken, area, cursorColor: "#FF63B4" } }) + "\n");
     assert.deepEqual(await ready, { t: "ready", canPoint: true, codeRequired: false });
+    assert.equal(JSON.parse((await joined)[0].data).viewer.color, "#FF63B4");
     const state = next();
     sockets[1].send(JSON.stringify({ t: "config", enabled: false }));
     assert.equal((await state).canPoint, false);

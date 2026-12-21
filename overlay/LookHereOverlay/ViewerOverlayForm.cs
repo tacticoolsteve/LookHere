@@ -221,6 +221,7 @@ internal sealed class ViewerOverlayForm : Form
                     ["t"] = "auth",
                     ["role"] = "viewer",
                     ["sessionId"] = _viewer.SessionId,
+                    ["cursorColor"] = _viewer.CursorColor,
                     ["token"] = _viewer.ViewerToken
                 });
                 await ws.SendAsync(Encoding.UTF8.GetBytes(auth), WebSocketMessageType.Text, true, readyTimeout.Token).ConfigureAwait(false);

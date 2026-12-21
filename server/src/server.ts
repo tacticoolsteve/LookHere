@@ -645,6 +645,9 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         if (viewer.socket && viewer.socket !== ws) {
             closeSocket(viewer.socket, 4001, "replaced");
         }
+        if (typeof msg.cursorColor === "string" && /^#[0-9a-f]{6}$/i.test(msg.cursorColor)) {
+            viewer.color = msg.cursorColor.toUpperCase();
+        }
         viewer.socket = ws;
         viewer.connectedOnce = true;
         viewer.disconnectTimer = clearTimer(viewer.disconnectTimer);

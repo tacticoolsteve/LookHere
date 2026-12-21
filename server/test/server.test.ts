@@ -159,7 +159,7 @@ test("health and service endpoints are UptimeRobot compatible", async t => {
     const body = await health.json();
     assert.equal(body.status, "ok");
     assert.equal(body.service, "lookhere-relay");
-    assert.equal(body.version, "0.4.3");
+    assert.equal(body.version, "0.5.3");
     assert.equal(body.sessions, 0);
     assert.equal(body.connections, 0);
 
@@ -198,9 +198,10 @@ test("relays pointers, hides, pings and overlay state", async t => {
     assert.notEqual(joined1.json.viewerToken, joined2.json.viewerToken);
 
     const v1 = await Client.authed(wsUrl, { role: "viewer", sessionId: joined1.json.sessionId, token: joined1.json.viewerToken });
-    const v2 = await Client.authed(wsUrl, { role: "viewer", sessionId: joined2.json.sessionId, token: joined2.json.viewerToken });
+    const v2 = await Client.authed(wsUrl, { role: "viewer", sessionId: joined2.json.sessionId, token: joined2.json.viewerToken, cursorColor: "#FF63B4" });
     assert.equal(v1.ready.self.name, "Alice");
     assert.equal(v2.ready.self.name, "Bob");
+    assert.equal(v2.ready.self.color, "#FF63B4");
     assert.notEqual(v1.ready.self.color, v2.ready.self.color);
     assert.ok(PALETTE.includes(v1.ready.self.color));
     assert.equal(v1.ready.canPoint, true);
@@ -210,11 +211,13 @@ test("relays pointers, hides, pings and overlay state", async t => {
 
     const join1 = await host.waitFor("join");
     assert.equal(join1.viewer.name, "Alice");
-    await host.waitFor(m => m.t === "join" && m.viewer.name === "Bob");
+    const bob = await host.waitFor(m => m.t === "join" && m.viewer.name === "Bob");
+    assert.equal(bob.viewer.color, "#FF63B4");
 
     const overlay = await Client.authed(wsUrl, { role: "overlay", sessionId: created.json.sessionId, token: created.json.overlayToken });
     assert.equal(overlay.ready.role, "overlay");
     assert.equal(overlay.ready.viewers.length, 2);
+    assert.equal(overlay.ready.viewers.find((v: { id: string }) => v.id === v2Id).color, "#FF63B4");
 
     v1.send({ t: "p", x: 0.123456, y: 0.98765 });
     const pointer = await host.waitFor("p");
@@ -701,7 +704,7 @@ test("Discord endpoints stay off and safe without configuration", async t => {
     assert.deepEqual(lobby.json, { configured: false, botReady: false, lobby: null });
     const root = await (await fetch(`${base}/`)).json();
     assert.equal(root.discord, false);
-    assert.equal(root.version, "0.4.3");
+    assert.equal(root.version, "0.5.3");
 });
 
 test("Discord lobby matches users with a verified OAuth token", async t => {

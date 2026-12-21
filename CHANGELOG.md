@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.3
+
+- Choose a persistent cursor color shared with the streamer.
+
 ## 0.5.2
 
 - Show Save Changes only for unsaved pointer preferences.

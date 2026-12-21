@@ -123,6 +123,7 @@ internal sealed class StartupPayload
             Area = area,
             Aspect = aspect,
             HotkeyVk = hotkey,
+            CursorColor = el.TryGetProperty("cursorColor", out var color) && color.ValueKind == JsonValueKind.String ? color.GetString() : null,
             FocusWindow = el.TryGetProperty("focusWindow", out var handle) && handle.ValueKind == JsonValueKind.Number ? handle.GetInt64() : 0,
             RequireDiscordFocus = requireFocus
         };
@@ -144,6 +145,7 @@ internal sealed class ViewerLayer
     public required string WsUrl { get; init; }
     public Rectangle Area { get; init; }
     public double? Aspect { get; init; }
+    public string? CursorColor { get; init; }
     public int HotkeyVk { get; init; } = 0xA0;
     public long FocusWindow { get; init; }
     public bool RequireDiscordFocus { get; init; } = true;

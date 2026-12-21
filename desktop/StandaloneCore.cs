@@ -3,6 +3,20 @@ using System.Text;
 
 namespace LookHere;
 
+internal static class CursorColors
+{
+    public const string Default = "Violet";
+    public static readonly IReadOnlyDictionary<string, string> Palette = new Dictionary<string, string>
+    {
+        ["Violet"] = "#9775FF",
+        ["Pink"] = "#FF63B4",
+        ["Blue"] = "#49ACFF",
+        ["Teal"] = "#25D9BE",
+        ["Amber"] = "#FFBE40",
+        ["Coral"] = "#FF6868"
+    };
+}
+
 /// <summary>Desktop-pixel rectangle used by the standalone share and watch areas. Physical pixels on the PerMonitorV2 desktop.</summary>
 internal readonly record struct Area(int X, int Y, int Width, int Height)
 {

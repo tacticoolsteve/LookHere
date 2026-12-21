@@ -1,3 +1,3 @@
-LookHere 0.5.2 for Windows x64
+LookHere 0.5.3 for Windows x64
 
-Save Changes appears only when you edit pointer preferences and disappears when you save or undo all changes.
+Choose Cursor Color in Settings to set your preview ring, pointer, name label and pings. Pick Violet, Pink, Blue, Teal, Amber or Coral independently of your app accent. The selection saves automatically and applies to the stream you are watching.

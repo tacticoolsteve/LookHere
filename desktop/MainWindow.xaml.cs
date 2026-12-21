@@ -106,6 +106,7 @@ public partial class MainWindow : Window
     {
         lock (prefs) prefs[key] = value;
         SavePrefs();
+        if (key == "cursorColor") manager.Refresh();
         Theme();
         ShowPage(1);
     }
@@ -115,21 +116,27 @@ public partial class MainWindow : Window
         var box = Card();
         var names = Themes.Keys.ToArray();
         Row(box, "Theme", "", Choice(names, Array.IndexOf(names, ThemeName), i => ChangeColor("theme", names[i])));
+        ColorRow(box, "Accent Color", "accent", AccentName, Accents.ToDictionary(pair => pair.Key, pair => pair.Value.Button));
+        ColorRow(box, "Cursor Color", "cursorColor", Selection("cursorColor", CursorColors.Palette.Keys, CursorColors.Default), CursorColors.Palette);
+    }
+
+    void ColorRow(StackPanel box, string label, string key, string selected, IReadOnlyDictionary<string, string> palette)
+    {
         var swatches = new StackPanel { Orientation = Orientation.Horizontal };
-        foreach (var (name, colors) in Accents)
+        foreach (var (name, color) in palette)
         {
-            var button = ActionButton("", () => ChangeColor("accent", name));
-            button.Background = BrushOf(colors.Button);
+            var button = ActionButton("", () => ChangeColor(key, name));
+            button.Background = BrushOf(color);
             button.Width = button.Height = 34;
             button.Margin = new Thickness(6, 0, 0, 0);
             button.Padding = new Thickness(0);
             button.ToolTip = name;
-            System.Windows.Automation.AutomationProperties.SetName(button, name + (name == AccentName ? " selected" : ""));
-            if (name == AccentName)
-                button.Content = new TextBlock { Text = "\uE73E", FontFamily = new FontFamily("Segoe MDL2 Assets"), Foreground = Brushes.White };
+            System.Windows.Automation.AutomationProperties.SetName(button, label + " " + name + (name == selected ? " selected" : ""));
+            if (name == selected)
+                button.Content = new TextBlock { Text = "\uE73E", FontFamily = new FontFamily("Segoe MDL2 Assets"), Foreground = key == "cursorColor" ? Brushes.Black : Brushes.White };
             swatches.Children.Add(button);
         }
-        Row(box, "Accent Color", AccentName, swatches);
+        Row(box, label, selected, swatches);
     }
 
     void Preference(string key, bool value)
