@@ -1,6 +1,6 @@
 import relay from "./production.json";
 
-export const LOOKHERE_VERSION = "0.3.2";
+export const LOOKHERE_VERSION = "0.3.3";
 export const PROTOCOL_VERSION = 1;
 export const DEFAULT_RELAY_URL = relay.origin;
 export const SOCKET_URL = relay.origin.replace(/^http/, "ws") + relay.route;

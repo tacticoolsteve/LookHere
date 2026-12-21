@@ -235,11 +235,14 @@ public partial class MainWindow
         // ---- Watch ----
         box = Card();
         box.Children.Add(Label("Watch a stream", 16, "fg", true));
-        sLiveRow = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
+        sLiveRow = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 8, 0, 0) };
         sLiveRow.Children.Add(Label("Live in your voice channel", 13, "dim"));
         sNextStreamButton = SButton("Next stream", () => manager.NextStream(), false, 10, 5);
         DockPanel.SetDock(sNextStreamButton, Dock.Right);
         sLiveRow.Children.Add(sNextStreamButton);
+        var refresh = SButton("Refresh", manager.RefreshLobby, false, 10, 5);
+        DockPanel.SetDock(refresh, Dock.Right);
+        sLiveRow.Children.Add(refresh);
         box.Children.Add(sLiveRow);
         sStreamsPanel = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
         box.Children.Add(sStreamsPanel);
@@ -299,7 +302,7 @@ public partial class MainWindow
         var watchRegion = ActionRow(box, "Custom region", "Select area", PickWatchRegion);
         sWatchRegionRow = watchRegion.Row;
         sWatchRegionText = watchRegion.Detail;
-        var watchNote = Label("Click a stream in Discord to enlarge it, then hold Left Shift over the video. Use Custom region if the stream name or layout cannot be detected.", 13, "dim");
+        var watchNote = Label("Whole monitor: choose Watch, then enlarge that stream in Discord on the selected display. Hold Left Shift over the video. Use Custom region if detection fails.", 13, "dim");
         watchNote.Margin = new Thickness(0, 6, 0, 0);
         box.Children.Add(watchNote);
 
@@ -375,7 +378,7 @@ public partial class MainWindow
         sStreamsPanel.Children.Clear();
         if (s.OtherStreams.Count == 0)
         {
-            var empty = Label(s.InLobby ? "No one else is live in this voice channel right now." : "Live streams in your voice channel appear here.", 13, "dim");
+            var empty = Label(s.InLobby ? "No signed-in LookHere streams found. Check the relay version or use a lobby code." : "Live streams in your voice channel appear here.", 13, "dim");
             empty.Margin = new Thickness(0, 4, 0, 2);
             sStreamsPanel.Children.Add(empty);
             return;

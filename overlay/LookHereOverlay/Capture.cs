@@ -83,6 +83,15 @@ internal static class CaptureArea
         rect is { Width: > 0 and <= 20000, Height: > 0 and <= 20000, X: >= -100000 and <= 100000, Y: >= -100000 and <= 100000 }
         && (long)rect.Width * rect.Height <= 36_000_000 ? rect : null;
 
+    public static bool TryNormalize(Rectangle picture, int x, int y, out double nx, out double ny)
+    {
+        nx = ny = 0;
+        if (!picture.Contains(x, y)) return false;
+        nx = (x - picture.Left) / (double)picture.Width;
+        ny = (y - picture.Top) / (double)picture.Height;
+        return true;
+    }
+
     public static float Pixel(double n, int length) => (float)Math.Clamp(n * length, 0, length - 1);
 
     /// <summary>

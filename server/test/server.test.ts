@@ -159,7 +159,7 @@ test("health and service endpoints are UptimeRobot compatible", async t => {
     const body = await health.json();
     assert.equal(body.status, "ok");
     assert.equal(body.service, "lookhere-relay");
-    assert.equal(body.version, "0.3.2");
+    assert.equal(body.version, "0.3.3");
     assert.equal(body.sessions, 0);
     assert.equal(body.connections, 0);
 
@@ -701,7 +701,7 @@ test("Discord endpoints stay off and safe without configuration", async t => {
     assert.deepEqual(lobby.json, { configured: false, botReady: false, lobby: null });
     const root = await (await fetch(`${base}/`)).json();
     assert.equal(root.discord, false);
-    assert.equal(root.version, "0.3.2");
+    assert.equal(root.version, "0.3.3");
 });
 
 test("Discord lobby matches users with a verified OAuth token", async t => {
@@ -882,6 +882,18 @@ test("voice grants are role-bound and single use, channel moves revoke sockets, 
     assert.equal(joined.status, 200);
     assert.equal((await request(viewer.viewerGrant)).status, 403);
     const v = await Client.authed(wsUrl, { role: "viewer", sessionId, token: joined.json.viewerToken });
+    const overlay = await Client.authed(wsUrl, { role: "overlay", sessionId, token: created.json.overlayToken });
+    v.send({ t: "p", x: 0.5, y: 0.25 });
+    await overlay.waitFor("p");
+    const late = await request((await poll("viewer")).viewerGrant);
+    const peer = await Client.authed(wsUrl, { role: "viewer", sessionId, token: late.json.viewerToken });
+    assert.deepEqual(peer.ready.pointers, []);
+    v.send({ t: "p", x: 0.6, y: 0.25 });
+    v.send({ t: "ping", x: 0.6, y: 0.25, n: 1 });
+    await overlay.waitFor("p");
+    await overlay.waitFor("ping");
+    await peer.expectNo("p");
+    await peer.expectNo("ping");
     const stale = await poll("viewer");
     directory.apply({ t: "VOICE_STATE_UPDATE", d: { guild_id: "guild9", user_id: "viewer", channel_id: "chan2" } });
     change();

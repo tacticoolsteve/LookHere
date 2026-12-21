@@ -84,6 +84,7 @@ interface Viewer {
 }
 
 interface Session {
+    hostOnly: boolean;
     voiceHost?: string;
     id: string;
     discoveryKey: string;
@@ -285,12 +286,13 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         return [...session.viewers.values()].filter(v => v.socket).map(viewerPayload);
     }
 
-    function broadcastPeers(session: Session, payload: string, exclude?: WebSocket, droppable = false): void {
+    function broadcastPeers(session: Session, payload: string, exclude?: WebSocket, droppable = false, coordinates = false): void {
         if (session.ended) return;
         if (session.hostSocket && session.hostSocket !== exclude) sendRaw(session.hostSocket, payload, droppable);
         for (const ws of session.overlaySockets) {
             if (ws !== exclude) sendRaw(ws, payload, droppable);
         }
+        if (coordinates && session.hostOnly) return;
         for (const viewer of session.viewers.values()) {
             if (viewer.socket && viewer.socket !== exclude) sendRaw(viewer.socket, payload, droppable);
         }
@@ -488,7 +490,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             session,
             JSON.stringify({ t: "p", id: viewer.id, x, y }),
             viewer.socket ?? undefined,
-            true
+            true, true
         );
     }
 
@@ -553,7 +555,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
                 broadcastPeers(
                     session,
                     JSON.stringify({ t: "ping", id: viewer.id, x, y, n: viewer.pingSeq }),
-                    viewer.socket ?? undefined
+                    viewer.socket ?? undefined, false, true
                 );
                 return;
             }
@@ -661,7 +663,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             codeRequired: session.config.access === "code" && !viewer.codeVerified,
             self: viewerPayload(viewer),
             viewers: others,
-            pointers: pointersPayload(session),
+            pointers: session.hostOnly ? [] : pointersPayload(session),
             aspect: session.aspect
         });
         broadcastPeers(session, JSON.stringify({ t: "join", viewer: viewerPayload(viewer) }), ws);
@@ -925,6 +927,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         const overlayToken = randomBytes(32).toString("base64url");
         const now = Date.now();
         const session: Session = {
+            hostOnly: protectedStream || body.hostOnly === true,
             voiceHost: grant?.userId,
             id,
             discoveryKey: body.discoveryKey,

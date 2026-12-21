@@ -656,17 +656,8 @@ internal sealed class ViewerOverlayForm : Form
     {
         if (_exitRequested || !IsHandleCreated) return;
         bool keyDown = (GetAsyncKeyState(_viewer.HotkeyVk) & 0x8000) != 0;
-        bool inside = false;
         double nx = 0, ny = 0;
-        if (GetCursorPos(out var pt) && !_bounds.IsEmpty && _bounds.Width > 0 && _bounds.Height > 0)
-        {
-            inside = pt.X >= _bounds.Left && pt.X < _bounds.Right && pt.Y >= _bounds.Top && pt.Y < _bounds.Bottom;
-            if (inside)
-            {
-                nx = Math.Clamp((pt.X - _bounds.Left) / (double)_bounds.Width, 0, 1);
-                ny = Math.Clamp((pt.Y - _bounds.Top) / (double)_bounds.Height, 0, 1);
-            }
-        }
+        bool inside = GetCursorPos(out var pt) && CaptureArea.TryNormalize(_bounds, pt.X, pt.Y, out nx, out ny);
 
         if (!keyDown) _suspended = false;
         bool active = keyDown && inside && _ready && _canPoint && !_suspended && DiscordInForeground(pt);

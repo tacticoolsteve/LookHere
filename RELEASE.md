@@ -1,5 +1,5 @@
-LookHere 0.3.2 for Windows x64
+LookHere 0.3.3 for Windows x64
 
-Choose Discord focus under Standalone → Watch area. Click a stream to enlarge it above the thumbnails in Discord, then hold Left Shift over the video. Click to ping. The ring follows the cursor while Shift is held. The other person needs LookHere sharing the correct monitor or window.
+New installs use Whole monitor. Select Watch next to the intended streamer, then enlarge their video on the chosen monitor in Discord. The pointer follows the picture inside the monitor, including when Discord shows thumbnails or sidebars. English call tile labels are required for detection. For other layouts use Custom region. Discord focus remains optional.
 
-Automatic matching requires relay 0.3.2, signed-in participants and Discord's English call tile labels. It pauses on equal grids, camera tiles and unmatched accounts. Whole monitor and Custom region remain available. Manual lobby codes select a fixed recipient. Windows builds are unsigned.
+Only verified LookHere accounts appear. Refresh requests a fresh lobby list. Whole monitor and Custom region no longer fall back to a different streamer. The updated relay sends standalone cursor coordinates and pings only to the host and their overlay. Update the relay and both Windows clients together. Windows builds are unsigned.

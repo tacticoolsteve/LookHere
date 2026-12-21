@@ -1,10 +1,10 @@
-# LookHere 0.3.2 preview
+# LookHere 0.3.3 preview
 
-Point at a friend's Discord stream with **Left Shift**. The streamer sees your cursor over their shared screen or window. Other LookHere viewers see it in Discord. A click sends a visual ping. You never control the streamer's mouse.
+Point at a friend's Discord stream with **Left Shift**. The streamer sees your cursor over their shared screen or window. With the matching 0.3.3 relay and standalone clients, only the host receives your pointer coordinates and pings. A click sends a visual ping. You never control the streamer's mouse.
 
 LookHere works **standalone** with the official Discord client. Vencord is optional.
 
-**Preview rollout** — The published 0.3.1 app lacks Discord focus. Use the matching 0.3.2 launcher and overlay. Automatic username matching needs the 0.3.2 relay. With an older relay, use a private lobby code. See [Discord and Render setup](DISCORD-SETUP.md).
+**Preview rollout** — Use the matching 0.3.3 launcher, overlay and relay for host-only pointing. Verified stream lists need the signed-in filter on the relay. Older relays may still broadcast coordinates to other viewers.
 
 [Download LookHere-Setup.exe](https://github.com/tacticoolsteve/LookHere/releases/latest/download/LookHere-Setup.exe) · [All releases and checksums](https://github.com/tacticoolsteve/LookHere/releases) · [Changelog](CHANGELOG.md)
 
@@ -23,15 +23,15 @@ The portable ZIP skips the shortcut and Windows installer steps. Extract the who
 
 ### Follow the large Discord video
 
-1. Pick **Discord focus** in **Standalone → Watch area → Area**. New profiles use it by default. Existing monitor and region choices are preserved.
+1. New installs default to **Whole monitor**. Select the monitor showing Discord and choose **Watch** for the intended signed-in streamer. For automatic switching, select **Discord focus** instead. Existing watch area choices are preserved.
 2. Both people sign in and enable automatic lobbies. The streamer selects the monitor or window being shared.
-3. Click a stream in Discord so it becomes larger than the thumbnails. Wait for LookHere to connect, then hold **Left Shift** over the picture. Click to ping. Releasing Shift hides the ring. Choose another large stream to switch.
+3. Click a stream in Discord so it becomes larger than the thumbnails. Wait for LookHere to connect, then hold **Left Shift** over the picture. Click to ping. Releasing Shift hides the ring. In Whole monitor mode, use Watch or Next stream to switch. Discord focus follows the large stream automatically.
 4. For a manual code, enlarge the host's video first. The code fixes the recipient. The first detected large stream is used for placement. To switch hosts, stop watching and enter their code.
 
 The launcher reads the English call tile accessibility labels and screen rectangles locally using Windows UI Automation. No screenshots are taken. Automatic mode uses the signed-in streamer's Discord username from the relay. It skips ambiguous grids, cameras and unverified names. If a tile cannot be read, use **Custom region** with **Watch**. Keep Discord at normal video zoom.
 
 - **Discord sign-in** — On the **Standalone** tab, choose **Sign in**. Your browser opens Discord's consent page and returns to `http://127.0.0.1:47800/callback` on your PC. LookHere stores the resulting token with Windows DPAPI for your Windows user only. No client secret is used.
-- **Automatic lobbies** — With *Find my voice channel and match streams automatically* on, LookHere asks the relay's Discord bot for your voice channel. When you start a stream (Go Live), LookHere becomes the host for that stream's lobby. When someone else in the channel is live, LookHere watches their stream. Changing voice channels, starting another stream or stopping the stream switches or ends the session automatically. The share and watch areas are chosen on the Standalone tab: a whole monitor, a chosen window or a custom region.
+- **Automatic lobbies** — With *Find my voice channel and match streams automatically* on, LookHere asks the relay's Discord bot for your voice channel. When you start a stream (Go Live), LookHere becomes the host for that stream's lobby. Choose Watch to select a signed-in streamer. Leaving the channel clears that choice. Refresh requests an updated list. The share and watch areas are chosen on the Standalone tab: a whole monitor, a chosen window or a custom region.
 - **Lobby codes** — Without Discord sign-in, choose **Share with lobby code**. LookHere shows a 16-character code like `ABCD-EFGH-JKLM-NPQR`. A viewer types that code under **Join with a lobby code** and chooses **Watch with code**. The host can clear all pointers and require the invite code (the separate code shown under the lobby code) before viewers can point.
 - **Share and watch at the same time** — One overlay process draws your hosted session and your watched stream together. The overlay is click-through, never takes focus and is excluded from your own screen capture, so friends' pointers never show up in a stream you share. Keep the launcher open, or in the system tray (enable tray mode in Settings), while you share or watch.
 - **Pointers and pings** — Viewers move over the watched stream, hold the hotkey (default Left Shift) and left-click to ping. The viewer overlay only sends pointers while Discord is the active window.

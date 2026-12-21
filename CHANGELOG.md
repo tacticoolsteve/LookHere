@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.3 preview
+
+- Default to Whole monitor with explicit stream selection. Ignore an old saved target and avoid switching to another user when a streamer leaves.
+- Use the enlarged Discord video rectangle on the selected monitor, including when sidebars and thumbnails are present. Use Custom region for unsupported layouts.
+- Filter unverified accounts, add a lobby refresh button and limit standalone coordinates and pings to the host and host overlay on the updated relay.
+
+
 ## 0.3.2 preview
 
 - Follow the largest Discord stream on any monitor using Windows accessibility labels. Match the focused tile to the streamer's verified Discord username when the updated relay is running.

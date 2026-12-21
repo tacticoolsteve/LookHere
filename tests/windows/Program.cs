@@ -62,7 +62,7 @@ static class Test
         File.Delete(Install.Patcher);
         File.WriteAllText(Install.Overlay, "corrupt");
         Apply();
-        Assert(File.Exists(Install.Patcher) && Install.VersionOf("overlay") == "0.3.2", "repair");
+        Assert(File.Exists(Install.Patcher) && Install.VersionOf("overlay") == "0.3.3", "repair");
         File.WriteAllText(Install.Overlay, "old");
         File.AppendAllText(Path.Combine(Install.App, "Plugin.zip"), "corrupt");
         try { Apply(); throw new Exception("Corrupt download accepted"); }
@@ -159,6 +159,21 @@ static class Test
         Assert(lobbyInfo != null && Standalone.LobbyLabel(lobbyInfo) == "Guild / Voice" && Standalone.IsStreaming(lobbyInfo, "u1") && !Standalone.IsStreaming(lobbyInfo, "u2")
             && Standalone.PickStream(lobbyInfo, "u2", "u1")?.UserId == "u1" && Standalone.PickStream(lobbyInfo, "u1", null) == null
             && Standalone.NextStream(lobbyInfo, "u2", "u1")?.UserId == "u1" && RelayApi.ParseLobby(JsonNode.Parse("""{"guildId":"g1","channelId":""}""")) == null, "Discord lobby parsing and stream choice");
+        Assert(Standalone.PickStream(lobbyInfo!, "u2", null) == null
+            && Standalone.PickStream(lobbyInfo!, "u2", "gone") == null, "no automatic fallback to someone else's stream");
+        foreach (var video in new[] { new Rectangle(0, 0, 1920, 1080), new Rectangle(3069, 113, 1280, 719) })
+        {
+            var picture = CaptureArea.FitContent(video, 1.7778);
+            foreach (double f in new[] { 0.0, 0.25, 0.5, 0.75, 0.99 })
+            {
+                int x = (int)Math.Round(f * picture.Width), y = (int)Math.Round(f * picture.Height);
+                Assert(CaptureArea.TryNormalize(picture, picture.Left + x, picture.Top + y, out double nx, out double ny)
+                    && Math.Abs(CaptureArea.Pixel(Math.Round(nx, 4), 2560) - 2560 * f) < 1.2
+                    && Math.Abs(CaptureArea.Pixel(Math.Round(ny, 4), 1440) - 1440 * f) < 1.2,
+                    $"1080p viewer to 1440p host at {f:P0} in {video}");
+            }
+            Assert(!CaptureArea.TryNormalize(picture, picture.Left, picture.Bottom + 12, out _, out _), "exclude thumbnail strip");
+        }
         var big = new FocusedTile(1, "friend", new Area(3069, 113, 1280, 719));
         var small = new FocusedTile(1, "someone", new Area(2946, 839, 132, 113));
         Assert(FocusedTile.Largest([small, big]) == big && FocusedTile.Largest([big, big]) == null

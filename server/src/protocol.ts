@@ -1,5 +1,5 @@
 export const PROTOCOL_VERSION = 1;
-export const SERVICE_VERSION = "0.3.2";
+export const SERVICE_VERSION = "0.3.3";
 
 export const ACCESS_MODES = ["open", "code", "locked"] as const;
 export type AccessMode = typeof ACCESS_MODES[number];

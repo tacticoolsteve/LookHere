@@ -168,18 +168,9 @@ internal static class Standalone
 
     public static bool IsStreaming(LobbyInfo lobby, string userId) => lobby.Streams.Any(s => s.UserId == userId);
 
-    /// <summary>Picks the stream to watch: the preferred owner when still live, otherwise the first other live stream.</summary>
-    public static LobbyStream? PickStream(LobbyInfo lobby, string selfId, string? preferredUserId)
-    {
-        LobbyStream? first = null;
-        foreach (var stream in lobby.Streams)
-        {
-            if (stream.UserId == selfId) continue;
-            if (stream.UserId == preferredUserId) return stream;
-            first ??= stream;
-        }
-        return first;
-    }
+    // A missing or expired choice must never transfer the cursor to another host.
+    public static LobbyStream? PickStream(LobbyInfo lobby, string selfId, string? preferredUserId) =>
+        lobby.Streams.FirstOrDefault(s => s.UserId != selfId && s.UserId == preferredUserId);
 
     public static LobbyStream? NextStream(LobbyInfo lobby, string selfId, string? currentUserId)
     {

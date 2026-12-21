@@ -109,6 +109,7 @@ internal static class RelayApi
         var body = new JsonObject
         {
             ["discoveryKey"] = discoveryKey,
+            ["hostOnly"] = true,
             ["config"] = new JsonObject { ["enabled"] = enabled, ["access"] = access, ["maxPointers"] = 8, ["cursorTimeoutMs"] = 2500 }
         };
         var (status, json) = await Request(HttpMethod.Post, "/api/sessions", body, grant, ct);

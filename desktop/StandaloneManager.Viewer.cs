@@ -252,6 +252,17 @@ internal sealed partial class StandaloneManager
             _lobbyError = "The relay needs the secure lobby update. Use a manual lobby code.";
             dirty = true;
         }
+        if (lobby != null)
+        {
+            // Older relays include every Discord stream, including anonymous placeholders.
+            lobby = lobby with { Streams = lobby.Streams.Where(s =>
+                s.UserId == _userId || !string.IsNullOrWhiteSpace(s.Handle)).ToList() };
+        }
+        if (_lobby?.GuildId != lobby?.GuildId || _lobby?.ChannelId != lobby?.ChannelId)
+        {
+            _preferredOwner = "";
+            _focus = null;
+        }
         string sig = LobbySignature(lobby);
         if (sig != _lobbySig)
         {
@@ -476,7 +487,7 @@ internal sealed partial class StandaloneManager
     public void WatchOwner(string userId) => Post(() =>
     {
         _preferredOwner = userId ?? "";
-        SavePref("preferredOwner", _preferredOwner);
+        _focus = null;
         _autoWatchPausedFor = "";
         _viewerNotice = null;
         _viewerNoticeRetrying = false;

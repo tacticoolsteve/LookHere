@@ -129,7 +129,7 @@ public partial class MainWindow
                 bool manual = s.ViewerMode == "manual";
                 watchText = s.ViewerStatus switch
                 {
-                    "focus" => "Enlarge the lobby host’s stream in Discord to point.",
+                    "focus" => "Enlarge the selected stream in Discord on the chosen monitor.",
                     "waiting" => "Waiting for " + name + " to share with LookHere…",
                     "joining" => (manual ? "Looking for lobby " : "Joining ") + name + "…",
                     "connecting" => (manual ? "Joining lobby " : "Connecting to ") + name + "…",

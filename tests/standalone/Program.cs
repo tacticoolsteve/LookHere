@@ -13,14 +13,29 @@ try
         File.Copy(file, Path.Combine(Install.Root, Path.GetFileName(file)));
     new DiscordAuth().SaveToken(new DiscordToken(args[0].PadRight(32, 'x'), null,
         DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeMilliseconds(), "12345678"));
-    using var manager = new StandaloneManager(new JsonObject(), () => { });
+    bool monitor = args[0] == "A";
+    var prefs = monitor ? new JsonObject { ["preferredOwner"] = "B" } : new JsonObject { ["watchMode"] = "focus" };
+    using var manager = new StandaloneManager(prefs, () => { });
     manager.Start();
-    manager.SetFocus(new FocusedTile(1, args[0] == "A" ? "B" : "A", new Area(3069, 113, 1280, 719)));
+    var screen = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+    var bounds = new Area(screen.X + 10, screen.Y + 10, 640, 360);
+    var target = new FocusedTile(1, monitor ? "B" : "A", bounds);
+    var chosen = new HashSet<string>();
     var reported = new HashSet<string>();
     for (int i = 0; i < 250; i++)
     {
         await Task.Delay(200);
         var s = manager.Snapshot;
+        if (monitor && s.WatchMode != "monitor") throw new Exception("New installation must default to monitor");
+        if (s.InLobby && s.OtherStreams.Count > 0 && s.HostConnected && chosen.Add(s.HostLobbyName))
+        {
+            if (monitor)
+            {
+                if (s.ViewerActive) throw new Exception("Joined without an explicit choice");
+                manager.WatchOwner("B");
+            }
+        }
+        if (s.InLobby) manager.SetFocus(target);
         if (s.HostConnected && s.ViewerStatus == "watching" && s.ViewerCount == 1
             && reported.Add(s.HostLobbyName)) Console.WriteLine(s.HostLobbyName);
         if (reported.Count == 3)
