@@ -45,7 +45,6 @@ internal sealed class StandaloneSnapshot
     public bool CanPoint { get; init; }
     public bool VerifyingCode { get; init; }
     public bool OverlayRunning { get; init; }
-    public bool OverlayMissing { get; init; }
     public string? Message { get; init; }
     public string ShareMode { get; init; } = "monitor";
     public int ShareMonitor { get; init; } = 1;
@@ -229,6 +228,8 @@ internal sealed partial class StandaloneManager : IDisposable
     private int _viewerGen;
     private WatchIntent? _manualWatch;
     private LobbyStream? _waitingFor;
+    private DateTime _viewerDeadline = DateTime.MaxValue;
+    private bool HasWatchArea => _watchMode == "region" ? _watchRegion != null : _focus != null;
     private DateTime _nextAutoViewerAt = DateTime.MinValue;
     private string _autoWatchPausedFor = "";
     private string? _viewerNotice;
@@ -434,6 +435,9 @@ internal sealed partial class StandaloneManager : IDisposable
             _nextAutoViewerAt = now;
             dirty = true;
         }
+        // A viewer token expires if the overlay cannot attach. Wait for the video first.
+        if (_viewer != null && now >= _viewerDeadline && HasWatchArea)
+            HandleViewerLost(_viewer);
         if (_manualWatch == null)
         {
             if (_viewer != null && _viewer.Auto)
@@ -445,7 +449,7 @@ internal sealed partial class StandaloneManager : IDisposable
                     dirty = true;
                 }
             }
-            if (_viewer == null && pick != null && now >= _nextAutoViewerAt)
+            if (_viewer == null && pick != null && pick.Ready != false && HasWatchArea && now >= _nextAutoViewerAt)
             {
                 string key = "vc1_" + Standalone.DiscoveryKey(_lobby!.GuildId, _lobby.ChannelId, pick.UserId);
                 BeginViewerJoin(true, key, pick.UserId, pick.Name, null);
@@ -459,7 +463,7 @@ internal sealed partial class StandaloneManager : IDisposable
                 StopViewerSession(_viewer);
                 dirty = true;
             }
-            if (_viewer == null && now >= _manualWatch.NextJoinAt)
+            if (_viewer == null && HasWatchArea && now >= _manualWatch.NextJoinAt)
             {
                 BeginViewerJoin(false, _manualWatch.Key, null, _manualWatch.Label, null);
                 dirty = true;
@@ -681,6 +685,8 @@ internal sealed partial class StandaloneManager : IDisposable
     /// <summary>Clears paused or failed watching so automatic or manual watching starts again now.</summary>
     public void RetryViewer() => Post(() =>
     {
+        if (_viewer != null) StopViewerSession(_viewer);
+        _nextLobbyAt = DateTime.MinValue;
         _autoWatchPausedFor = "";
         _viewerNotice = null;
         _viewerNoticeRetrying = false;
@@ -719,18 +725,19 @@ internal sealed partial class StandaloneManager : IDisposable
         if (lobby == null) return "";
         return lobby.GuildId + ":" + lobby.ChannelId
             + ":" + string.Join(",", lobby.Members.Select(m => m.Id + (m.Streaming ? "*" : "") + "=" + m.Name))
-            + ":" + string.Join(",", lobby.Streams.Select(s => s.UserId + "=" + s.Name + "=" + s.Handle));
+            + ":" + string.Join(",", lobby.Streams.Select(s => s.UserId + "=" + s.Name + "=" + s.Handle + "=" + s.Ready));
     }
 
     private static bool PluginActive()
     {
         try
         {
+            if (!File.Exists(Install.Patcher)) return false;
             var discord = Discord.Detect();
-            if (discord?.Managed != true || !File.Exists(Install.Patcher)) return false;
+            if (discord?.Managed != true) return false;
             string? installed = Install.VersionOf("plugin");
             if (installed == null || !Version.TryParse(installed, out var version) || version < new Version(0, 2, 0)) return false;
-            return Install.Options()["enabled"]?.GetValue<bool>() ?? false;
+            return Install.LegacyOptions()["enabled"]?.GetValue<bool>() ?? false;
         }
         catch { return false; }
     }
@@ -839,7 +846,7 @@ internal sealed partial class StandaloneManager : IDisposable
             InviteOnly = _inviteOnly,
             ViewerActive = viewer != null || _manualWatch != null || _waitingFor != null,
             ViewerWatching = viewerWatching,
-            ViewerStatus = viewer != null && _watchMode != "region" && _focus == null ? "focus" : viewer == null && _waitingFor != null ? "waiting" : viewerStatus,
+            ViewerStatus = (viewer != null || _waitingFor != null || _manualWatch != null) && !HasWatchArea ? "focus" : viewer == null && _waitingFor != null ? "waiting" : viewerStatus,
             ViewerError = viewerError,
             ViewerMode = _manualWatch != null ? "manual" : (viewer?.Auto == true || _waitingFor != null ? "auto" : ""),
             WatchingName = viewer?.StreamName ?? _waitingFor?.Name ?? _manualWatch?.Label ?? "",
@@ -848,7 +855,6 @@ internal sealed partial class StandaloneManager : IDisposable
             CanPoint = viewer?.CanPoint ?? false,
             VerifyingCode = _verifyBusy,
             OverlayRunning = OverlayRunningNow(),
-            OverlayMissing = !File.Exists(Install.Overlay),
             Message = _message ?? _codeError,
             ShareMode = _shareMode,
             ShareMonitor = _shareMonitor,

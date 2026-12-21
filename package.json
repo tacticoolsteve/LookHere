@@ -1,28 +1,21 @@
 {
   "name": "lookhere",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "private": true,
-  "description": "LookHere 0.3.3 - Stop explaining. Start pointing. A standalone Windows companion for Discord streams, with an optional Vencord plugin and a WebSocket relay.",
+  "description": "LookHere 0.4.0 - Stop explaining. Start pointing. A standalone Windows companion for Discord streams, with an integrated pointer overlay.",
   "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "install:plugin": "node scripts/install-plugin.mjs",
-    "build:plugin": "node scripts/build-plugin.mjs",
     "build:overlay": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-overlay.ps1",
-    "install:overlay": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/install-overlay.ps1",
-    "build:share": "node scripts/build-share.mjs",
-    "test:share": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-share.ps1",
-    "test:plugin": "node scripts/test-plugin.mjs",
     "test:server": "npm --prefix server test",
-    "test": "npm run test:server && npm run test:plugin",
-    "test:video": "node scripts/test-video.mjs",
-    "test:standalone": "npm --prefix server run build && dotnet build overlay/LookHereOverlay && node scripts/test-standalone.mjs && dotnet build tests/standalone && node scripts/test-lobbies.mjs",
+    "test": "npm run test:server",
+    "test:standalone": "npm --prefix server run build && dotnet build desktop && node scripts/test-standalone.mjs && dotnet build tests/standalone && node scripts/test-lobbies.mjs",
     "test:windows": "dotnet run --project tests/windows",
     "package": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1",
-    "build": "npm run build:plugin && npm run build:overlay"
+    "build": "dotnet build desktop"
   },
   "devDependencies": {
     "esbuild": "^0.28.2"

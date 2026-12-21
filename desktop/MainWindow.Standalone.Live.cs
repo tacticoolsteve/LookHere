@@ -28,7 +28,7 @@ public partial class MainWindow
             sLobbyHint.Visibility = Shown(s.LobbyHint.Length > 0);
             sAutoToggle.IsChecked = s.AutoLobby;
             sPluginNote!.Text = s.PluginActive
-                ? "The Vencord plugin is active. Automatic lobby sharing pauses to avoid double pointers; the manual controls below still work."
+                ? "Quit Discord, then open Settings → Disconnect to remove the previous integration and enable automatic matching."
                 : "";
             sPluginNote.Visibility = Shown(s.PluginActive);
             sMessage!.Text = s.Message ?? "";
@@ -62,7 +62,7 @@ public partial class MainWindow
             }
             else if (s.PluginActive && s.SelfStreaming)
             {
-                hostStatus = "The Vencord plugin shares this stream.";
+                hostStatus = "Disconnect the previous integration in Settings.";
             }
             else
             {
@@ -130,7 +130,7 @@ public partial class MainWindow
                 watchText = s.ViewerStatus switch
                 {
                     "focus" => "Enlarge the selected stream in Discord on the chosen monitor.",
-                    "waiting" => "Waiting for " + name + " to share with LookHere…",
+                    "waiting" => "Connecting to " + name + "… Check that their LookHere sharing is on.",
                     "joining" => (manual ? "Looking for lobby " : "Joining ") + name + "…",
                     "connecting" => (manual ? "Joining lobby " : "Connecting to ") + name + "…",
                     "watching" => (manual ? "Watching lobby " : "Watching ") + name + (s.CanPoint ? "" : "   ·   view only"),
@@ -139,6 +139,7 @@ public partial class MainWindow
                 };
                 watchError = s.ViewerError ?? "";
                 showStop = true;
+                showRetry = true;
             }
             else if (s.OtherStreams.Count > 0 && s.AutoWatchPaused)
             {
@@ -147,7 +148,7 @@ public partial class MainWindow
             }
             else if (s.OtherStreams.Count > 0 && s.PluginActive)
             {
-                watchText = "The Vencord plugin handles streams.";
+                watchText = "Disconnect the previous integration in Settings.";
             }
             else if (s.ViewerError != null)
             {
@@ -164,7 +165,8 @@ public partial class MainWindow
             sWatchError.Visibility = Shown(watchError.Length > 0);
             sWatchButtonsRow!.Visibility = Shown(showStop || showRetry);
             sStopWatchButton!.Visibility = Shown(showStop);
-            sRetryWatchButton!.Visibility = Shown(showRetry);
+            sRetryWatchButton!.Content = showStop ? "Reconnect" : "Watch again";
+            sRetryWatchButton.Visibility = Shown(showRetry);
 
             sInviteUnlockRow!.Visibility = Shown(s.ViewerWatching && s.CodeRequired);
             sInviteHint!.Text = "This stream needs the host's invite code to point.";
@@ -179,15 +181,6 @@ public partial class MainWindow
                 ? "Watching region: " + wr.Width + " × " + wr.Height + " at " + wr.X + ", " + wr.Y
                 : "No region chosen yet. Select the area where the stream video is shown.";
 
-            // ---- Overlay ----
-            bool installed = !s.OverlayMissing;
-            string? overlayVersion = installed ? Install.VersionOf("overlay") : null;
-            sOverlayDetail!.Text = installed
-                ? "v" + (overlayVersion ?? "?") + (s.OverlayRunning ? "   ·   Running" : "   ·   Installed")
-                : "Not installed yet — needed to draw pointers.";
-            sOverlayButton!.Content = installed ? "Overlay settings" : "Install overlay";
-            sOverlayButton.Background = Ink(installed ? "soft" : "accent");
-            sOverlayButton.Foreground = installed ? Ink("fg") : Brushes.White;
         }
         finally
         {

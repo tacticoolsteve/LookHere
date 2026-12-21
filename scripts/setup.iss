@@ -40,7 +40,7 @@ Name: "{group}\LookHere"; Filename: "{app}\LookHere.exe"
 Name: "{autodesktop}\LookHere"; Filename: "{app}\LookHere.exe"; Tasks: desktop
 
 [Run]
-Filename: "{app}\LookHere.exe"; Description: "Launch LookHere to set up Discord"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\LookHere.exe"; Description: "Open LookHere"; Flags: postinstall nowait skipifsilent
 
 #endif
 [UninstallDelete]

@@ -48,7 +48,7 @@ internal readonly record struct Area(int X, int Y, int Width, int Height)
     }
 }
 
-internal sealed record LobbyStream(string UserId, string Name, string? Handle = null);
+internal sealed record LobbyStream(string UserId, string Name, string? Handle = null, bool? Ready = null);
 internal sealed record LobbyMember(string Id, string Name, bool Streaming);
 internal sealed record LobbyInfo(string GuildId, string? GuildName, string ChannelId, string? ChannelName, IReadOnlyList<LobbyMember> Members, IReadOnlyList<LobbyStream> Streams);
 internal sealed record DiscordConfigInfo(bool Configured, string? ClientId, bool BotReady);

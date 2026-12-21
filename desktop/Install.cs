@@ -294,26 +294,35 @@ static class Install
         if (!OverlayStopped()) throw new IOException("Quit Discord from the system tray and stop sharing before applying changes.");
     }
 
-    public static JsonObject Options()
+    public static JsonObject LegacyOptions()
     {
         var file = File.Exists(Config) ? Config : Path.Combine(VC, "settings", "settings.json");
         return Load(file)["plugins"]?["LookHere"]?.DeepClone().AsObject() ?? new();
     }
 
-    public static void SaveOptions(FileBatch batch, JsonObject changes)
+    private static string PointerFile => Path.Combine(Root, "pointer.json");
+
+    public static JsonObject Options()
     {
-        foreach (var path in new[] { Config, Path.Combine(VC, "settings", "settings.json") }.Distinct(StringComparer.OrdinalIgnoreCase))
+        if (File.Exists(PointerFile)) return Load(PointerFile);
+        var options = new JsonObject();
+        if (File.Exists(Patcher))
         {
-            var config = Load(path);
-            var plugins = (config["plugins"] ??= new JsonObject()).AsObject();
-            var options = (plugins["LookHere"] ??= new JsonObject()).AsObject();
-            foreach (var (key, value) in changes) options[key] = value?.DeepClone();
-            options["relayUrl"] = Relay.Origin;
-            batch.Text(path, config.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            var previous = LegacyOptions();
+            foreach (var key in new[] { "holdHotkey", "scale", "showNames", "dot" })
+                if (previous[key] != null) options[key] = previous[key]!.DeepClone();
         }
+        return options;
     }
 
-    static void RunInstaller(FileBatch batch, Discord discord, bool remove)
+    public static void SaveOptions(FileBatch batch, JsonObject changes)
+    {
+        var current = Options();
+        foreach (var (key, value) in changes) current[key] = value?.DeepClone();
+        batch.Text(PointerFile, current.ToJsonString());
+    }
+
+    static void RemoveLegacyLoader(FileBatch batch, Discord discord)
     {
         batch.Remember(discord.Asar);
         batch.Remember(discord.Original);
@@ -321,44 +330,14 @@ static class Install
         {
             UseShellExecute = false,
             CreateNoWindow = true,
-            ArgumentList = { remove ? "--uninstall" : "--install", "--location", discord.Root }
+            ArgumentList = { "--uninstall", "--location", discord.Root }
         };
         info.Environment["VENCORD_DEV_INSTALL"] = "1";
         info.Environment["VENCORD_USER_DATA_DIR"] = VC;
         using var process = Process.Start(info)!;
         if (!process.WaitForExit(90000)) { process.Kill(); process.WaitForExit(); throw new TimeoutException("Vencord setup timed out."); }
-        if (process.ExitCode != 0 || discord.Managed == remove || !File.Exists(discord.Asar))
+        if (process.ExitCode != 0 || discord.Managed || !File.Exists(discord.Asar))
             throw new IOException("Vencord setup failed. Make sure a running Discord or the LookHere overlay is fully closed, then run Repair again.");
-    }
-
-    public static void Plugin(FileBatch batch, string zip, string version, bool enable)
-    {
-        RequireClosed();
-        var discord = Discord.Detect() ?? throw new IOException("Install Discord desktop before adding LookHere.");
-        if (!discord.Managed && (discord.Patcher != null || File.Exists(discord.Original)))
-        {
-            if (!Same(discord.Patcher, Path.Combine(Standard, "dist", "patcher.js")) || !File.Exists(discord.Original)
-                || !File.Exists(discord.Patcher) || !File.ReadLines(discord.Patcher).Take(4).Contains("// Standalone: true"))
-                throw new IOException("A custom Discord build is active. Its files were left untouched. See the custom build instructions.");
-            batch.Write(Previous, File.ReadAllBytes(discord.Asar));
-        }
-        using var archive = ZipFile.OpenRead(zip);
-        foreach (var name in Files)
-        {
-            var entry = archive.Entries.Single(e => e.FullName.Replace('\\', '/') == name);
-            if (entry.Length > 32_000_000) throw new InvalidDataException(name);
-            using var buffer = new MemoryStream();
-            using var input = entry.Open();
-            input.CopyTo(buffer);
-            batch.Write(Path.Combine(VC, name), buffer.ToArray());
-        }
-        if (VersionOf("plugin") != version || !File.ReadAllText(Patcher).Contains("LookHereOverlay"))
-            throw new InvalidDataException("Incompatible plugin package.");
-        var settings = Options();
-        if (enable) settings["enabled"] = true;
-        settings["autoLaunchOverlay"] ??= true;
-        SaveOptions(batch, settings);
-        if (!discord.Managed) RunInstaller(batch, discord, false);
     }
 
     public static void Uninstall(bool removeStartup = false)
@@ -368,9 +347,10 @@ static class Install
         if (discord?.Managed == true)
         {
             RequireClosed();
+            if (!File.Exists(PointerFile)) SaveOptions(batch, new JsonObject());
             if (File.Exists(Previous) && File.Exists(Path.Combine(Standard, "dist", "patcher.js")))
                 batch.Write(discord.Asar, File.ReadAllBytes(Previous));
-            else RunInstaller(batch, discord, true);
+            else RemoveLegacyLoader(batch, discord);
         }
         foreach (var file in Files.Select(n => Path.Combine(VC, n)).Append(Overlay).Append(Previous))
         {

@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-      - name: Test plugin and relay
+      - name: Test relay
         run: |
           npm ci
           npm --prefix server ci
@@ -30,17 +30,12 @@ jobs:
             choco install innosetup --yes --no-progress
           }
           ./scripts/package.ps1 -TestSetup
-      - name: Test Windows integration and video rendering
+      - name: Test Windows integration and streams
         run: |
           dotnet run --project tests/windows
           if ($LASTEXITCODE) { throw "Windows tests failed" }
           npm run test:standalone
           if ($LASTEXITCODE) { throw "Standalone tests failed" }
-          npm run test:video
-          if ($LASTEXITCODE) { throw "Video tests failed" }
-          Push-Location .vencord-ref
-          node node_modules/typescript/bin/tsc --noEmit --skipLibCheck
-          Pop-Location
       - uses: actions/upload-artifact@v4
         with:
           name: LookHere-win-x64

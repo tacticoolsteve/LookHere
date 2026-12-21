@@ -1,6 +1,7 @@
 using LookHere;
 
 // This project links the real launcher state machine to a loopback-only relay.
+if (args is ["--overlay"]) return LookHereOverlay.Program.Main();
 var root = Directory.CreateTempSubdirectory("LookHere-lobby-test-").FullName;
 Environment.SetEnvironmentVariable("LOCALAPPDATA", root);
 Environment.SetEnvironmentVariable("APPDATA", Path.Combine(root, "Roaming"));
@@ -9,8 +10,6 @@ if (Install.Local != root) throw new Exception("Test isolation failed");
 Directory.CreateDirectory(Install.Root);
 try
 {
-    foreach (var file in Directory.GetFiles("overlay/LookHereOverlay/bin/Debug/net10.0-windows"))
-        File.Copy(file, Path.Combine(Install.Root, Path.GetFileName(file)));
     new DiscordAuth().SaveToken(new DiscordToken(args[0].PadRight(32, 'x'), null,
         DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeMilliseconds(), "12345678"));
     bool monitor = args[0] == "A";
@@ -33,6 +32,9 @@ try
             {
                 if (s.ViewerActive) throw new Exception("Joined without an explicit choice");
                 manager.WatchOwner("B");
+                await Task.Delay(700);
+                if (manager.Snapshot.ViewerWatching || manager.Snapshot.ViewerStatus != "focus")
+                    throw new Exception("A viewer token was requested before Discord showed the video");
             }
         }
         if (s.InLobby) manager.SetFocus(target);
@@ -41,7 +43,7 @@ try
         if (reported.Count == 3)
         {
             await Task.Delay(2000);
-            return;
+            return 0;
         }
     }
     throw new TimeoutException("Expected two-way sharing after channel switch and restart");

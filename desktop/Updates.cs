@@ -15,13 +15,10 @@ static class Updates
     internal const string Repo = "tacticoolsteve/LookHere";
     internal static readonly Dictionary<string, string> Names = new()
     {
-        ["launcher"] = "LookHere.exe",
-        ["plugin"] = "Plugin.zip",
-        ["overlay"] = "LookHereOverlay.exe"
+        ["launcher"] = "LookHere.exe"
     };
     public static readonly HttpClient Client = new() { Timeout = TimeSpan.FromSeconds(90) };
     static Updates() => Client.DefaultRequestHeaders.UserAgent.ParseAdd("LookHere/" + Install.VersionOf("launcher"));
-    static string Bundle => Path.Combine(Install.App, "manifest.json");
     static string Url(string version, string asset) => $"https://github.com/{Repo}/releases/download/v{version}/{asset}";
 
     public static void Verify(byte[] data, string hash)
@@ -92,64 +89,13 @@ static class Updates
         return bytes;
     }
 
-    // The cache travels with the launcher. Repair works offline after a successful update.
-    // With restartDiscord, plugin and overlay changes close Discord first and start it again afterwards.
-    // Returns true when Discord was closed and restarted.
-    public static async Task<bool> Apply(string[] keys, Release? remote, bool enable, Action<double> report, bool restartDiscord = false)
+    public static async Task Apply(Release release, Action<double> report)
     {
-        var local = Release.Parse(File.ReadAllBytes(Bundle));
-        var pending = new List<(string Key, Component Item, string File, byte[] Bytes)>();
-        foreach (var key in keys)
-        {
-            var item = (remote ?? local).Components[key];
-            if (item.Protocol != 1 || Version.Parse(item.MinLauncher) > Version.Parse(Install.VersionOf("launcher")!))
-                throw new InvalidOperationException("Update the launcher first.");
-            var current = Install.VersionOf(key);
-            if (current != null && Version.TryParse(current, out var existing) && existing > Version.Parse(item.Version))
-                throw new InvalidDataException("Refusing to downgrade " + key + ". Check for updates.");
-            var file = Path.Combine(Install.App, Names[key]);
-            var bytes = remote == null ? File.ReadAllBytes(file) : await Download(item, report);
-            Verify(bytes, item.Sha256);
-            if (key == "launcher")
-            {
-                if (keys.Length != 1) throw new InvalidOperationException("Install launcher updates separately.");
-                BeginSwap(bytes, item);
-                return false;
-            }
-            pending.Add((key, item, file, bytes));
-        }
-
-        // Every download is verified before Discord is closed, so a network error keeps it open.
-        // Discord comes back even when closing it or the file change fails part way.
-        bool shouldRestart = restartDiscord && pending.Count > 0 && Install.DiscordRunning();
-        bool restarted = false;
-        try
-        {
-            if (restartDiscord && pending.Count > 0) Install.CloseDiscord();
-            using var batch = new FileBatch();
-            foreach (var (key, item, file, bytes) in pending)
-            {
-                if (remote != null)
-                {
-                    batch.Write(file, bytes);
-                    local.Components[key] = item;
-                }
-                if (key == "plugin") Install.Plugin(batch, file, item.Version, enable);
-                else
-                {
-                    batch.Write(Install.Overlay, bytes);
-                    if (Install.VersionOf(key) != item.Version) throw new InvalidDataException("Unexpected overlay version.");
-                }
-            }
-            if (remote != null) batch.Text(Bundle, JsonSerializer.Serialize(local, JsonSerializerOptions.Web));
-            batch.Commit();
-            Install.Log("Installed " + string.Join(", ", keys));
-        }
-        finally
-        {
-            restarted = Install.RestartDiscord(shouldRestart);
-        }
-        return restarted;
+        var item = release.Components["launcher"];
+        if (item.Protocol != 1 || item.Version != release.Version ||
+            Version.Parse(item.MinLauncher) > Version.Parse(Install.VersionOf("launcher")!) || !Newer("launcher", item))
+            throw new InvalidDataException("No compatible newer version of LookHere.");
+        BeginSwap(await Download(item, report), item);
     }
 
     static string Stage => Path.Combine(Install.App, "LookHere.next");

@@ -833,14 +833,18 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         return token;
     }
 
+    function voiceDiscovery(guild: string, channel: string, owner: string): string {
+        const input = ["lookhere", "v1", guild, channel, owner].join(":");
+        return "vc1_" + createHash("sha256").update(input).digest().subarray(0, 16).toString("base64url");
+    }
+
     function matches(userId: string, key: string, host: boolean, grant?: Grant): boolean {
         if (!opts.discord?.botReady() || (leases.get(userId) ?? 0) <= Date.now()) return false;
         const lobby = opts.discord.lobbyFor(userId);
         if (!lobby || (grant && (grant.guildId !== lobby.guildId || grant.channelId !== lobby.channelId))) return false;
         return lobby.streams.some(stream => {
             if (host !== (stream.userId === userId)) return false;
-            const input = ["lookhere", "v1", lobby.guildId, lobby.channelId, stream.userId].join(":");
-            return key === "vc1_" + createHash("sha256").update(input).digest().subarray(0, 16).toString("base64url");
+            return key === voiceDiscovery(lobby.guildId, lobby.channelId, stream.userId);
         });
     }
 
@@ -1141,7 +1145,10 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
                 .filter(s => s.userId === userId || ((leases.get(s.userId) ?? 0) > now && handles.has(s.userId)))
                 .map(s => {
                     const handle = handles.get(s.userId);
-                    return handle ? { ...s, handle, name: handle } : s;
+                    if (!handle || s.userId === userId) return handle ? { ...s, handle, name: handle } : s;
+                    const key = voiceDiscovery(lobby!.guildId, lobby!.channelId, s.userId);
+                    const session = sessions.get(sessionsByDiscovery.get(key) ?? "");
+                    return { ...s, handle, name: handle, ready: !!session?.hostConnected && !session.ended };
                 });
             lobby = { ...lobby, streams };
             const base = { userId: user.id, guildId: lobby.guildId, channelId: lobby.channelId, expires: now + 15000 };

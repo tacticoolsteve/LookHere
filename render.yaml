@@ -7,7 +7,7 @@ services:
     buildCommand: npm ci && npm run build
     startCommand: npm start
     healthCheckPath: /health
-    branch: codex/standalone-031
+    branch: codex/standalone-040
     autoDeployTrigger: "off"
     envVars:
       - key: NODE_VERSION

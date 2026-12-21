@@ -11,6 +11,7 @@ static class Program
     {
         try
         {
+            if (args is ["--overlay"]) return LookHereOverlay.Program.Main();
             if (args is ["--swap", var pid, var hash]) { Updates.Swap(int.Parse(pid), hash); return 0; }
             if (args is ["--remove"]) { Install.Uninstall(true); return 0; }
             using var mutex = new Mutex(true, @"Local\LookHereLauncher", out var owner);
@@ -27,7 +28,7 @@ static class Program
                 window.WindowStartupLocation = WindowStartupLocation.Manual;
                 window.Preview(0);
                 window.Show();
-                foreach (var (page, file) in new[] { (0, "home"), (1, "standalone"), (3, "overlay") })
+                foreach (var (page, file) in new[] { (0, "streams"), (1, "settings"), (2, "updates") })
                 {
                     window.Preview(page);
                     window.UpdateLayout();

@@ -51,42 +51,32 @@ static class Test
         File.WriteAllText(file, "fixture");
         Directory.CreateDirectory(Path.GetDirectoryName(Install.Config)!);
         File.WriteAllText(Install.Config, """{"plugins":{"Other":{"keep":true},"LookHere":{"holdHotkey":"KeyP","relayUrl":"old"}}}""");
-        foreach (var name in Updates.Names.Values.Append("manifest.json"))
-            File.Copy(Path.Combine("release", "bundle", name), Path.Combine(Install.App, name), true);
-        void Apply() => Updates.Apply(["overlay", "plugin"], null, true, _ => { }).GetAwaiter().GetResult();
-        Apply();
-        var discord = Discord.Detect()!;
-        Assert(discord.Managed && File.ReadAllText(discord.Original) == "fixture", "Vencord CLI install");
-        Assert(Install.Options()["holdHotkey"]!.ToString() == "KeyP" && Install.Options()["relayUrl"]!.ToString() == Relay.Origin
-            && Install.Load(Install.Config)["plugins"]!["Other"]!["keep"]!.GetValue<bool>(), "settings migration");
-        File.Delete(Install.Patcher);
-        File.WriteAllText(Install.Overlay, "corrupt");
-        Apply();
-        Assert(File.Exists(Install.Patcher) && Install.VersionOf("overlay") == "0.3.3", "repair");
+        var release = Release.Parse(File.ReadAllBytes("release/assets/manifest.json"));
+        var appBytes = File.ReadAllBytes("release/bundle/LookHere.exe");
+        Updates.Verify(appBytes, release.Components["launcher"].Sha256);
+        Assert(Updates.Names.Count == 1 && release.Version == "0.4.0"
+            && Directory.GetFiles("release/bundle").Length == 1, "one app, no plugin or separate overlay");
+        appBytes[0] ^= 1;
+        try { Updates.Verify(appBytes, release.Components["launcher"].Sha256); throw new Exception("Bad hash accepted"); }
+        catch (InvalidDataException) { Assert(true, "damaged unified update rejected"); }
+        Directory.CreateDirectory(Path.GetDirectoryName(Install.Patcher)!);
+        File.WriteAllText(Install.Patcher, "fixture");
+        var originalSettings = File.ReadAllText(Install.Config);
+        using (var batch = new FileBatch()) {
+            Install.SaveOptions(batch, new JsonObject { ["scale"] = 1.25 });
+            batch.Commit();
+        }
+        Assert(Install.Options()["holdHotkey"]!.ToString() == "KeyP" && Install.Options()["scale"]!.GetValue<double>() == 1.25
+            && File.ReadAllText(Install.Config) == originalSettings, "import preferences without editing Discord settings");
         File.WriteAllText(Install.Overlay, "old");
-        File.AppendAllText(Path.Combine(Install.App, "Plugin.zip"), "corrupt");
-        try { Apply(); throw new Exception("Corrupt download accepted"); }
-        catch (InvalidDataException) { Assert(File.ReadAllText(Install.Overlay) == "old", "bad checksum rolls back preceding component"); }
         using (var locked = File.Open(Install.Patcher, FileMode.Open, FileAccess.Read, FileShare.None))
         {
             try { using var batch = new FileBatch(); batch.Text(Install.Overlay, "new"); batch.Text(Install.Patcher, "next"); throw new Exception("locked write"); }
             catch (IOException) { Assert(File.ReadAllText(Install.Overlay) == "old", "locked file rollback"); }
         }
         Install.Uninstall();
-        Assert(File.ReadAllText(file) == "fixture" && !File.Exists(Install.Overlay) && !File.Exists(Install.Patcher) && File.Exists(Install.Config), "uninstall");
-        File.Copy(Path.Combine("release", "bundle", "Plugin.zip"), Path.Combine(Install.App, "Plugin.zip"), true);
-        var standard = Path.Combine(Install.Standard, "dist", "patcher.js");
-        Directory.CreateDirectory(Path.GetDirectoryName(standard)!);
-        File.WriteAllText(standard, "// Vencord abcdefg\n// Standalone: true");
-        var originalLoader = "require(" + JsonSerializer.Serialize(standard) + ")";
-        File.Move(file, discord.Original);
-        File.WriteAllText(file, originalLoader);
-        Apply();
-        Install.Uninstall();
-        Assert(File.ReadAllText(file) == originalLoader && File.Exists(standard), "restore prior standalone Vencord");
-        File.WriteAllText(standard, "// Standalone: false");
-        try { Apply(); throw new Exception("Unexpected replacement of custom build"); }
-        catch (IOException) { Assert(File.ReadAllText(file) == originalLoader && !File.Exists(Install.Overlay), "unrelated custom build protected"); }
+        Assert(File.ReadAllText(file) == "fixture" && !File.Exists(Install.Overlay) && !File.Exists(Install.Patcher)
+            && File.ReadAllText(Install.Config) == originalSettings, "legacy cleanup preserves unrelated Discord");
         using var app = new Form { Text = "LookHere test window", StartPosition = FormStartPosition.Manual, Location = new Point(100, 110), ClientSize = new Size(740, 410) };
         app.Show();
         bool FrameMatches() => CaptureArea.Frame(app.Handle, Environment.ProcessId) is Rectangle frame

@@ -60,7 +60,7 @@ internal static class DiscordTiles
                 else if (!active) manager.SetFocus(null);
             }
             catch (Exception) { manager.SetFocus(null); }
-            await Task.Delay(active ? 300 : 1000, ct);
+            await Task.Delay(active ? 200 : 500, ct);
         }
     }
 }

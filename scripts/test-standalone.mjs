@@ -32,7 +32,7 @@ try {
     await host("ABCDEFGHJKLMNPQS");
     const { sessionId, viewerToken } = await post("/join", "ABCDEFGHJKLMNPQS");
     const area = { x: 0, y: 0, width: 1280, height: 720 };
-    child = spawn("overlay/LookHereOverlay/bin/Debug/net10.0-windows/LookHereOverlay.exe", [],
+    child = spawn("desktop/bin/Debug/net10.0-windows/LookHere.exe", ["--overlay"],
         { windowsHide: true, stdio: ["pipe", "pipe", "inherit"] });
     const lines = createInterface({ input: child.stdout });
     const next = () => once(lines, "line", { signal: AbortSignal.timeout(8000) }).then(([line]) => JSON.parse(line));

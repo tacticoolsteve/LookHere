@@ -66,10 +66,10 @@ internal sealed class OverlayContext : ApplicationContext
     }
 }
 
-internal static class Program
+public static class Program
 {
     [STAThread]
-    private static int Main()
+    public static int Main()
     {
         try
         {

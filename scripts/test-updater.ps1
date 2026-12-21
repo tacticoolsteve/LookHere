@@ -25,7 +25,7 @@ try {
             Set-Content -LiteralPath $stage -Value "truncated"
             if ($test -eq "failed-launch") {
                 # A valid Windows executable that never acknowledges launcher readiness.
-                Copy-Item release/bundle/LookHereOverlay.exe $stage -Force
+                Copy-Item release/assets/LookHereOverlay.exe $stage -Force
                 $digest=(Get-FileHash $stage).Hash
             }
         }

@@ -281,7 +281,7 @@ internal sealed partial class StandaloneManager
                 dirty = true;
             }
         }
-        _nextLobbyAt = now.AddSeconds(5);
+        _nextLobbyAt = now.AddSeconds(_waitingFor?.Ready == false ? 3 : 5);
         if (dirty) Publish();
     }
 
@@ -313,6 +313,7 @@ internal sealed partial class StandaloneManager
             InviteCode = code,
             State = "joining"
         };
+        _viewerDeadline = DateTime.MaxValue;
         _viewer = session;
         _codeError = null;
         _verifyBusy = false;
@@ -342,7 +343,7 @@ internal sealed partial class StandaloneManager
         session.WsUrl = joined.WsUrl;
         session.CanPoint = joined.CanPoint;
         session.CodeRequired = joined.CodeRequired;
-        if (session.Auto && (joined.CodeRequired || _watchMode == "focus")) _nextLobbyAt = DateTime.MinValue;
+        if (session.Auto) _nextLobbyAt = DateTime.MinValue;
         session.State = "connecting";
         session.Error = null;
         _codeError = null;
@@ -436,6 +437,7 @@ internal sealed partial class StandaloneManager
         if (_viewer != session || _viewerGen != gen) return;
         if (ended) { HandleViewerLost(session); return; }
         bool changed = false;
+        if (ready) _viewerDeadline = DateTime.MaxValue;
         if (ready && session.State != "watching") { session.State = "watching"; session.Error = null; changed = true; }
         if (canPoint is bool cp && cp != session.CanPoint) { session.CanPoint = cp; changed = true; }
         if (codeRequired is bool cr && cr != session.CodeRequired)
@@ -450,7 +452,7 @@ internal sealed partial class StandaloneManager
     private void OnViewerSocketError(int gen, ViewerSession session)
     {
         if (_viewer != session || _viewerGen != gen) return;
-        if (session.State == "watching") { session.State = "connecting"; Publish(); }
+        if (session.State == "watching") { _viewerDeadline = DateTime.UtcNow.AddSeconds(10); session.State = "connecting"; Publish(); }
     }
 
     private void HandleViewerLost(ViewerSession session)
@@ -469,6 +471,7 @@ internal sealed partial class StandaloneManager
         }
         else if (session.Auto)
         {
+            _nextLobbyAt = now;
             _nextAutoViewerAt = now.AddMilliseconds(700);
         }
         Publish();

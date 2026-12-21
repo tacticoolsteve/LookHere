@@ -159,7 +159,7 @@ test("health and service endpoints are UptimeRobot compatible", async t => {
     const body = await health.json();
     assert.equal(body.status, "ok");
     assert.equal(body.service, "lookhere-relay");
-    assert.equal(body.version, "0.3.3");
+    assert.equal(body.version, "0.4.0");
     assert.equal(body.sessions, 0);
     assert.equal(body.connections, 0);
 
@@ -701,7 +701,7 @@ test("Discord endpoints stay off and safe without configuration", async t => {
     assert.deepEqual(lobby.json, { configured: false, botReady: false, lobby: null });
     const root = await (await fetch(`${base}/`)).json();
     assert.equal(root.discord, false);
-    assert.equal(root.version, "0.3.3");
+    assert.equal(root.version, "0.4.0");
 });
 
 test("Discord lobby matches users with a verified OAuth token", async t => {
@@ -867,6 +867,7 @@ test("voice grants are role-bound and single use, channel moves revoke sockets, 
     assert.equal((await poll("viewer")).lobby.streams.length, 1);
     assert.equal(directory.lobbyFor("viewer")?.streams.length, 2);
     const viewer = await poll("viewer");
+    assert.equal(viewer.lobby.streams[0].ready, false);
     assert.equal(viewer.lobby.streams[0].handle, "handle_owner1");
     assert.equal(viewer.lobby.streams[0].name, "handle_owner1");
     assert.equal((await request(viewer.viewerGrant, false)).status, 403);
@@ -878,6 +879,7 @@ test("voice grants are role-bound and single use, channel moves revoke sockets, 
     const h = await Client.authed(wsUrl, { role: "host", sessionId, token: created.json.hostToken });
     assert.equal((await request((await poll("other")).viewerGrant)).status, 403);
     assert.equal((await post(base, "/api/sessions/join", { discoveryKey: key })).status, 403);
+    assert.equal((await poll("viewer")).lobby.streams[0].ready, true);
     const joined = await request(viewer.viewerGrant);
     assert.equal(joined.status, 200);
     assert.equal((await request(viewer.viewerGrant)).status, 403);

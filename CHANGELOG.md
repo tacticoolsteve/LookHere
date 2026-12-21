@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- Open directly to Streams and configure pointing in Settings.
+- Wait for the video and host before joining. Recover stalled viewer connections and offer Reconnect.
+- Bundle the overlay into LookHere.exe for one install and update.
+- Retire the Discord plugin and retain managed integration removal in Settings.
+
 ## 0.3.3 preview
 
 - Default to Whole monitor with explicit stream selection. Ignore an old saved target and avoid switching to another user when a streamer leaves.

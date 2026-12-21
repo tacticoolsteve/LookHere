@@ -176,17 +176,13 @@ internal sealed partial class StandaloneManager
 
     private void StartOverlay(string payload)
     {
-        if (!File.Exists(Install.Overlay))
-        {
-            _overlayNextStartAt = DateTime.UtcNow.AddSeconds(5);
-            return;
-        }
         try
         {
-            var info = new ProcessStartInfo(Install.Overlay)
+            var info = new ProcessStartInfo(Environment.ProcessPath!)
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,
+                ArgumentList = { "--overlay" },
                 RedirectStandardInput = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
@@ -222,6 +218,11 @@ internal sealed partial class StandaloneManager
             process.BeginOutputReadLine();
             _overlayProcess = process;
             _overlayPayloadSent = payload;
+            if (viewer != null && viewer.SessionId.Length > 0 && HasWatchArea)
+            {
+                viewer.State = "connecting";
+                _viewerDeadline = DateTime.UtcNow.AddSeconds(10);
+            }
             _overlayStopping = null;
             try
             {

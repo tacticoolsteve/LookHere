@@ -10,9 +10,9 @@ public partial class MainWindow
     // Controls on the Standalone page that change while the page stays open.
     TextBlock? sAccount, sLobbyText, sLobbyHint, sMessage, sHostDetail, sHostCode, sInviteCode, sViewers;
     TextBlock? sShareWindowText, sShareRegionText, sWatchStatus, sWatchError, sWatchRegionText;
-    TextBlock? sOverlayDetail, sPluginNote, sInviteHint, sShareNote;
+    TextBlock? sPluginNote, sInviteHint, sShareNote;
     Button? sSignButton, sHostButton, sManualShareButton, sCopyCodeButton, sCopyInviteButton, sStopWatchButton, sRetryWatchButton;
-    Button? sUnlockCodeButton, sClearPointersButton, sOverlayButton, sNextStreamButton;
+    Button? sUnlockCodeButton, sClearPointersButton, sNextStreamButton;
     CheckBox? sAutoToggle, sInviteOnlyToggle;
     ComboBox? sShareModeCombo, sShareMonitorCombo, sWatchModeCombo, sWatchMonitorCombo;
     TextBox? sManualCodeBox, sInviteBox;
@@ -117,7 +117,7 @@ public partial class MainWindow
         var box = Card();
         var accountRow = new DockPanel { Margin = new Thickness(0, 6, 0, 6) };
         var accountInfo = new StackPanel { Margin = new Thickness(0, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center };
-        accountInfo.Children.Add(Label("Discord lobby", 15, "fg", true));
+        accountInfo.Children.Add(Label("Discord", 15, "fg", true));
         sAccount = Label("", 13, "dim");
         accountInfo.Children.Add(sAccount);
         sSignButton = ActionButton("Sign in", () =>
@@ -136,7 +136,7 @@ public partial class MainWindow
         sLobbyHint = Label("", 13, "dim");
         box.Children.Add(sLobbyHint);
 
-        sAutoToggle = new CheckBox { Content = "Find my voice channel and match streams automatically" };
+        sAutoToggle = new CheckBox { Content = "Find streams in my voice channel automatically" };
         sAutoToggle.Click += (_, _) =>
         {
             try { manager.SetPref("autoLobby", JsonValue.Create(sAutoToggle.IsChecked == true)); } catch (Exception ex) { Error(ex); }
@@ -153,10 +153,10 @@ public partial class MainWindow
 
         // ---- Share ----
         box = Card();
-        box.Children.Add(Label("Share your screen", 16, "fg", true));
+        box.Children.Add(Label("Share pointers on my stream", 16, "fg", true));
         var shareRow = new DockPanel { Margin = new Thickness(0, 6, 0, 6) };
         var shareInfo = new StackPanel { Margin = new Thickness(0, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center };
-        shareInfo.Children.Add(Label("LookHere host", 15, "fg", true));
+
         sHostDetail = Label("", 13, "dim");
         shareInfo.Children.Add(sHostDetail);
         sManualShareButton = SButton("Use lobby code", () => manager.StartHostManual(), false, 12, 10);
@@ -211,7 +211,11 @@ public partial class MainWindow
         sClearPointersButton = ActionButton("Clear pointers", () => manager.ClearPointers());
         StandaloneRow(box, "Pointers", "Hide every viewer pointer from your overlay.", sClearPointersButton);
 
-        var areaTitle = Label("Share area", 14, "fg", true);
+        var shareSettings = new StackPanel();
+        box.Children.Add(new Expander { Header = "Share area", Content = shareSettings, Foreground = Ink("fg"),
+            IsExpanded = snap.ShareMode != "monitor", Margin = new Thickness(0, 8, 0, 0) });
+        box = shareSettings;
+        var areaTitle = Label("Match the source you share in Discord.", 13, "dim");
         areaTitle.Margin = new Thickness(0, 10, 0, 0);
         box.Children.Add(areaTitle);
         string[] shareModes = ["monitor", "window", "region"];
@@ -228,13 +232,14 @@ public partial class MainWindow
         sShareRegionRow = regionPick.Row;
         sShareRegionText = regionPick.Detail;
 
-        sShareNote = Label("Stream the same area in Discord: Entire screen for a monitor, the whole window, or the same region. If pointers are offset, share a whole monitor or reselect the region around the video.", 13, "dim");
+        sShareNote = Label("For a cropped stream, select the exact region your friends see.", 13, "dim");
         sShareNote.Margin = new Thickness(0, 6, 0, 0);
         box.Children.Add(sShareNote);
 
         // ---- Watch ----
         box = Card();
         box.Children.Add(Label("Watch a stream", 16, "fg", true));
+        box.Children.Add(Label("Enlarge the video in Discord. Hold " + Binding + " to point and click to ping.", 13, "dim"));
         sLiveRow = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 8, 0, 0) };
         sLiveRow.Children.Add(Label("Live in your voice channel", 13, "dim"));
         sNextStreamButton = SButton("Next stream", () => manager.NextStream(), false, 10, 5);
@@ -275,7 +280,7 @@ public partial class MainWindow
         sInviteUnlockRow.Children.Add(unlockLine);
         box.Children.Add(sInviteUnlockRow);
 
-        var manualTitle = Label("Join with a lobby code", 14, "fg", true);
+        var manualTitle = Label("DM or group call", 14, "fg", true);
         manualTitle.Margin = new Thickness(0, 12, 0, 0);
         box.Children.Add(manualTitle);
         var manualLine = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
@@ -288,13 +293,14 @@ public partial class MainWindow
         manualButton.Margin = new Thickness(8, 0, 0, 0);
         manualLine.Children.Add(manualButton);
         box.Children.Add(manualLine);
-        var manualHint = Label("Works without Discord sign-in. Ask the host for their lobby code.", 13, "dim");
+        var manualHint = Label("Ask the streamer for their lobby code. No sign-in required.", 13, "dim");
         manualHint.Margin = new Thickness(0, 4, 0, 0);
         box.Children.Add(manualHint);
 
-        var watchAreaTitle = Label("Watch area", 14, "fg", true);
-        watchAreaTitle.Margin = new Thickness(0, 12, 0, 0);
-        box.Children.Add(watchAreaTitle);
+        var watchSettings = new StackPanel();
+        box.Children.Add(new Expander { Header = "Watch area", Content = watchSettings, Foreground = Ink("fg"),
+            IsExpanded = snap.WatchMode != "monitor", Margin = new Thickness(0, 12, 0, 0) });
+        box = watchSettings;
         sWatchModeCombo = StandaloneCombo(["Discord focus", "Whole monitor", "Custom region"], i => manager.SetPref("watchMode", i == 0 ? "focus" : i == 1 ? "monitor" : "region"));
         StandaloneRow(box, "Area", "Where the Discord stream video is shown.", sWatchModeCombo);
         sWatchMonitorCombo = StandaloneCombo(ScreenLabels(), i => manager.SetPref("watchMonitor", JsonValue.Create(i + 1)));
@@ -302,16 +308,9 @@ public partial class MainWindow
         var watchRegion = ActionRow(box, "Custom region", "Select area", PickWatchRegion);
         sWatchRegionRow = watchRegion.Row;
         sWatchRegionText = watchRegion.Detail;
-        var watchNote = Label("Whole monitor: choose Watch, then enlarge that stream in Discord on the selected display. Hold Left Shift over the video. Use Custom region if detection fails.", 13, "dim");
+        var watchNote = Label("Choose the display showing Discord. Use Custom region if the video is not detected.", 13, "dim");
         watchNote.Margin = new Thickness(0, 6, 0, 0);
         box.Children.Add(watchNote);
-
-        // ---- Overlay ----
-        box = Card();
-        var overlayRow = ActionRow(box, "Desktop overlay", "Overlay settings", OnOverlayAction);
-        sOverlayDetail = overlayRow.Detail;
-        sOverlayButton = overlayRow.Button;
-        box.Children.Add(Label("The overlay draws pointers over Discord. It never captures your screen or takes focus. Lobby codes work without Discord sign-in; automatic matching needs the relay's Discord bot and your sign-in.", 13, "dim"));
 
         sUpdating = false;
         ApplyStandalone(snap);
@@ -323,19 +322,6 @@ public partial class MainWindow
         if (s.HostActive) manager.StopHost();
         else if (s.CanAutoHost) manager.ResumeAutoHost();
         else manager.StartHostManual();
-    }
-
-    void OnOverlayAction()
-    {
-        if (manager.Snapshot.OverlayMissing)
-        {
-            RunWork(async () =>
-            {
-                await Updates.Apply(["overlay"], null, false, Report);
-                return "Desktop overlay installed.";
-            });
-        }
-        else ShowPage(3);
     }
 
     void PickShareWindow()
