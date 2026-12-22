@@ -197,7 +197,11 @@ internal sealed partial class StandaloneManager
                 }
                 Post(() => OnLobby(gen, result));
             }
-            catch (OperationCanceledException) { Post(() => { if (gen == _lobbyPollGen) _lobbyPolling = false; }); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                Post(() => OnLobbyFailed(gen, new RelayException(0, "timeout", "Voice refresh timed out.")));
+            }
+            catch (OperationCanceledException) { }
             catch (RelayException ex) { Post(() => OnLobbyFailed(gen, ex)); }
             catch (Exception ex) { Post(() => OnLobbyFailed(gen, new RelayException(0, "error", ex.Message))); }
         });
@@ -327,6 +331,13 @@ internal sealed partial class StandaloneManager
         Publish();
         string name = DisplayName();
         string? grant = auto ? _viewerGrant : null;
+        // The relay accepts each grant once. A switch can preempt the join response.
+        if (auto)
+        {
+            _viewerGrant = null;
+            _nextLobbyAt = DateTime.MinValue;
+        }
+        Install.Log(auto ? "Viewer joining selected voice stream." : "Viewer joining manual lobby.");
         var ct = _lifetime.Token;
         _ = Task.Run(async () =>
         {
@@ -349,7 +360,7 @@ internal sealed partial class StandaloneManager
         session.WsUrl = joined.WsUrl;
         session.CanPoint = joined.CanPoint;
         session.CodeRequired = joined.CodeRequired;
-        if (session.Auto) _nextLobbyAt = DateTime.MinValue;
+        Install.Log("Viewer joined. Attaching overlay.");
         session.State = "connecting";
         session.Error = null;
         _codeError = null;
@@ -369,6 +380,7 @@ internal sealed partial class StandaloneManager
     private void OnViewerJoinFailed(int gen, ViewerSession session, RelayException ex)
     {
         if (_viewer != session || _viewerGen != gen) return;
+        Install.Log($"Viewer join failed (HTTP {ex.Status}).");
         _viewer = null;
         session.Stopped = true;
         var now = DateTime.UtcNow;
@@ -400,7 +412,8 @@ internal sealed partial class StandaloneManager
         if (ex.Code == "membership_required")
         {
             _nextLobbyAt = now;
-            _nextAutoViewerAt = now.AddSeconds(2);
+            _viewerGrant = null;
+            _nextAutoViewerAt = now.AddMilliseconds(750);
         }
         else if (ex.Code == "session_not_found")
         {
@@ -443,7 +456,11 @@ internal sealed partial class StandaloneManager
         if (_viewer != session || _viewerGen != gen) return;
         if (ended) { HandleViewerLost(session); return; }
         bool changed = false;
-        if (ready) _viewerDeadline = DateTime.MaxValue;
+        if (ready)
+        {
+            _viewerDeadline = DateTime.MaxValue;
+            Install.Log(canPoint == true ? "Viewer ready for input." : "Viewer connected with view-only access.");
+        }
         if (ready && session.State != "watching") { session.State = "watching"; session.Error = null; changed = true; }
         if (canPoint is bool cp && cp != session.CanPoint) { session.CanPoint = cp; changed = true; }
         if (codeRequired is bool cr && cr != session.CodeRequired)
@@ -464,6 +481,7 @@ internal sealed partial class StandaloneManager
     private void HandleViewerLost(ViewerSession session)
     {
         if (_viewer != session) return;
+        Install.Log("Viewer connection lost. Scheduling rejoin.");
         _viewer = null;
         _viewerGen++;
         session.Stopped = true;
@@ -509,6 +527,7 @@ internal sealed partial class StandaloneManager
     public void WatchOwner(string userId) => Post(() =>
     {
         if (_lobby == null || _userId == null || Standalone.PickStream(_lobby, _userId, userId) == null) return;
+        _nextLobbyAt = DateTime.MinValue;
         if (_watchMode == "monitor")
         {
             _selectedOwners.Add(userId);
@@ -549,6 +568,13 @@ internal sealed partial class StandaloneManager
             Publish();
             return;
         }
+        if (viewer.Auto && _viewerGrant == null)
+        {
+            _codeError = "Refreshing voice access. Please try the code again.";
+            _nextLobbyAt = DateTime.MinValue;
+            Publish();
+            return;
+        }
         if (_verifyBusy) return;
         _verifyBusy = true;
         _codeError = null;
@@ -556,6 +582,7 @@ internal sealed partial class StandaloneManager
         int submit = ++_codeSubmit;
         string key = viewer.DiscoveryKey;
         string? grant = viewer.Auto ? _viewerGrant : null;
+        if (viewer.Auto) { _viewerGrant = null; _nextLobbyAt = DateTime.MinValue; }
         string name = DisplayName();
         var ct = _lifetime.Token;
         Publish();

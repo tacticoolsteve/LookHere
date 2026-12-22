@@ -20,6 +20,7 @@ try
     var bounds = new Area(screen.X + 10, screen.Y + 10, 640, 360);
     var target = new FocusedTile(1, monitor ? "B" : "A", bounds);
     var alternate = target with { Name = "C" };
+    var restored = false;
     var switched = false;
     var removed = false;
     var chosen = new HashSet<string>();
@@ -47,6 +48,17 @@ try
         if (monitor && s.ViewerStatus == "watching" && s.WatchingOwnerId == "B" && !switched)
         {
             if (s.SelectedOwners.Length != 2) throw new Exception("Expected two selections");
+            if (!restored)
+            {
+                manager.SetFocus(null);
+                await Task.Delay(16500);
+                if (manager.Snapshot.ViewerStatus != "focus" || !manager.Snapshot.HostConnected)
+                    throw new Exception("Losing the video should pause watching and preserve hosting");
+                manager.SetFocus(target);
+                restored = true;
+                continue;
+            }
+            if (!s.CanPoint) throw new Exception("Recovered viewer lacks pointer access");
             switched = true;
         }
         if (monitor && switched && !removed && s.WatchingOwnerId == "C" && s.ViewerStatus == "watching")
@@ -66,6 +78,25 @@ try
         if (reported.Count == 3)
         {
             await Console.In.ReadLineAsync();
+            if (monitor)
+            {
+                manager.StartHostManual();
+                for (int n = 0; n < 50 && !(manager.Snapshot.HostMode == "manual" && manager.Snapshot.HostConnected); n++)
+                    await Task.Delay(200);
+                manager.StartViewerManual(manager.Snapshot.HostLobbyCode);
+                for (int n = 0; n < 50; n++)
+                {
+                    manager.SetFocus(target);
+                    await Task.Delay(200);
+                    var manual = manager.Snapshot;
+                    if (manual.ViewerMode == "manual" && manual.ViewerStatus == "watching" && manual.CanPoint)
+                    {
+                        Console.Error.WriteLine("PASS manual lobby in monitor mode with voice discovery enabled");
+                        return 0;
+                    }
+                }
+                throw new Exception("Manual lobby video was dropped by voice discovery");
+            }
             return 0;
         }
     }

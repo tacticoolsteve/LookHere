@@ -29,7 +29,7 @@ const children = streams.map(({userId}) => {
 const exits = Promise.all(children.map(child => once(child, "exit")));
 try {
     for (const channel of ["First", "Second", "Restarted"]) {
-        for (let i = 0; i < 350 && !streams.every(s => seen.has(channel + s.userId)); i++) await delay(100);
+        for (let i = 0; i < 550 && !streams.every(s => seen.has(channel + s.userId)); i++) await delay(100);
         assert.ok(streams.every(s => seen.has(channel + s.userId)), "two-way viewing in " + channel);
         console.log("PASS three clients switching and sharing in " + channel);
         if (channel === "First") {

@@ -126,6 +126,7 @@ internal sealed class ViewerSession
     public string? StreamName;
     public string SessionId = "", ViewerToken = "", WsUrl = "";
     public bool CanPoint, CodeRequired;
+    public DateTime? DetachedAt;
     public string State = "joining"; // joining, connecting, watching
     public string? Error;
     public string? InviteCode;
@@ -383,7 +384,7 @@ internal sealed partial class StandaloneManager : IDisposable
             _selectedOwners.Clear();
             _preferredOwner = "";
         }
-        else if (_watchMode == "monitor")
+        else if (_watchMode == "monitor" && _manualWatch == null)
         {
             if (!_selectedOwners.Contains(_preferredOwner))
             {
@@ -465,11 +466,33 @@ internal sealed partial class StandaloneManager : IDisposable
         if (_manualWatch != null) pick = null;
         if (_waitingFor != pick)
         {
+            if (pick?.Ready == false && (_waitingFor?.Ready != false || _waitingFor.UserId != pick.UserId))
+                Install.Log("Selected stream has no connected LookHere host on the relay.");
             _waitingFor = pick;
             _nextAutoViewerAt = now;
             dirty = true;
         }
-        // A viewer token expires if the overlay cannot attach. Wait for the video first.
+        // When the Discord tile disappears only the host layer remains. The
+        // relay drops detached viewer tokens after 15s. Rejoin before reuse.
+        if (_viewer is { SessionId.Length: > 0 } attached)
+        {
+            if (!HasWatchArea)
+            {
+                if (attached.DetachedAt == null) Install.Log("Viewer paused. Selected Discord video no longer detected.");
+                attached.DetachedAt ??= now;
+            }
+            else if (attached.DetachedAt is DateTime since)
+            {
+                attached.DetachedAt = null;
+                if (now - since >= TimeSpan.FromSeconds(10))
+                {
+                    Install.Log("Discord video returned. Renewing detached viewer session.");
+                    StopViewerSession(attached);
+                    _nextAutoViewerAt = now;
+                    dirty = true;
+                }
+            }
+        }
         if (_viewer != null && now >= _viewerDeadline && HasWatchArea)
             HandleViewerLost(_viewer);
         if (_manualWatch == null)
@@ -483,7 +506,7 @@ internal sealed partial class StandaloneManager : IDisposable
                     dirty = true;
                 }
             }
-            if (_viewer == null && pick != null && pick.Ready != false && HasWatchArea && now >= _nextAutoViewerAt)
+            if (_viewer == null && pick != null && pick.Ready != false && _viewerGrant != null && HasWatchArea && now >= _nextAutoViewerAt)
             {
                 string key = VoiceKey(_lobby!, pick.UserId);
                 BeginViewerJoin(true, key, pick.UserId, pick.Name, null);
@@ -724,6 +747,7 @@ internal sealed partial class StandaloneManager : IDisposable
     public void RetryViewer() => Post(() =>
     {
         if (_viewer != null) StopViewerSession(_viewer);
+        _viewerGrant = null;
         _nextLobbyAt = DateTime.MinValue;
         _autoWatchPausedFor = "";
         _viewerNotice = null;
@@ -886,7 +910,7 @@ internal sealed partial class StandaloneManager : IDisposable
             InviteOnly = _inviteOnly,
             ViewerActive = viewer != null || _manualWatch != null || _waitingFor != null,
             ViewerWatching = viewerWatching,
-            ViewerStatus = (viewer != null || _waitingFor != null || _manualWatch != null) && !HasWatchArea ? "focus" : viewer == null && _waitingFor != null ? "waiting" : viewerStatus,
+            ViewerStatus = (viewer != null || _waitingFor != null || _manualWatch != null) && !HasWatchArea ? "focus" : viewer == null && _waitingFor != null && _viewerNotice == null ? (_waitingFor.Ready == false ? "waiting" : "refreshing") : viewerStatus,
             ViewerError = viewerError,
             ViewerMode = _manualWatch != null ? "manual" : (viewer?.Auto == true || _waitingFor != null ? "auto" : ""),
             WatchingName = _waitingFor?.Name ?? viewer?.StreamName ?? _manualWatch?.Label ?? "",

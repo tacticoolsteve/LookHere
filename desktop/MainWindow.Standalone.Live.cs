@@ -155,7 +155,8 @@ public partial class MainWindow
                 watchText = s.ViewerStatus switch
                 {
                     "focus" => s.SelectedOwners.Length > 1 ? "Enlarge any selected stream in Discord to point." : "Enlarge the selected stream in Discord on the chosen monitor.",
-                    "waiting" => "Connecting to " + name + "… Check that their LookHere sharing is on.",
+                    "waiting" => name + " is streaming on Discord. Waiting for their LookHere host to connect…",
+                    "refreshing" => "Refreshing voice access for " + name + "…",
                     "joining" => (manual ? "Looking for lobby " : "Joining ") + name + "…",
                     "connecting" => (manual ? "Joining lobby " : "Connecting to ") + name + "…",
                     "watching" => (manual ? "Watching lobby " : "Watching ") + name + (s.CanPoint ? "" : "   ·   View Only"),
