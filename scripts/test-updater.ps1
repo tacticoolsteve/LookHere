@@ -1,3 +1,5 @@
+# -From: an already published LookHere.exe. Its updater then installs this build first, as it will for users.
+param([string]$From)
 $ErrorActionPreference="Stop"
 Set-Location (Split-Path -Parent $PSScriptRoot)
 if (Get-Process -Name LookHere -ErrorAction SilentlyContinue) { throw "Exit the launcher before the self-update test" }
@@ -6,19 +8,22 @@ New-Item -ItemType Directory -Path $path | Out-Null
 $exe=Join-Path $path "LookHere.exe"
 $helper=Join-Path $path "LookHereUpdater.exe"
 $stage=Join-Path $path "LookHere.next"
-Copy-Item release/bundle/LookHere.exe $helper
-Copy-Item $helper $exe
-$hash=(Get-FileHash $helper).Hash
+$new="release/bundle/LookHere.exe"
+$hash=(Get-FileHash $new).Hash
 $oldLocal=$env:LOCALAPPDATA
 $oldRoaming=$env:APPDATA
 try {
     $env:LOCALAPPDATA=$path
     $env:APPDATA=$path
-    foreach ($test in @("success","interrupted","failed-launch")) {
-        if (!(Test-Path $helper)) { Copy-Item release/bundle/LookHere.exe $helper }
-        Copy-Item $helper $stage
+    $tests=@("success","interrupted","failed-launch")
+    if ($From) { $tests=@("from-published")+$tests }
+    foreach ($test in $tests) {
+        Copy-Item $(if ($test -eq "from-published") {$From} else {$new}) $helper -Force
+        Copy-Item $new $stage -Force
         $digest=$hash
-        if ($test -eq 'success') {
+        if ($test -eq "from-published") {
+            Copy-Item $From $exe
+        } elseif ($test -eq 'success') {
             if (!(Get-Item $stage).VersionInfo.ProductVersion.StartsWith((Get-Content package.json -Raw|ConvertFrom-Json).version)) {throw "Invalid staged version"}
             Set-Content -LiteralPath $exe -Value "old"
         } else {
@@ -38,6 +43,9 @@ try {
         if (!$process.CloseMainWindow() -or !$process.WaitForExit(10000)) {throw "Failed to close fixture"}
         Write-Host "PASS launcher swap $test"
     }
+} catch {
+    Get-ChildItem $path -Recurse -Filter *.log | Get-Content | Write-Host
+    throw
 } finally {
     $env:LOCALAPPDATA=$oldLocal
     $env:APPDATA=$oldRoaming

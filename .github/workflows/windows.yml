@@ -36,9 +36,41 @@ jobs:
           if ($LASTEXITCODE) { throw "Windows tests failed" }
           npm run test:standalone
           if ($LASTEXITCODE) { throw "Standalone tests failed" }
+      - name: Test updating from the published version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --pattern LookHere.exe --dir release/previous
+          if ($LASTEXITCODE) { throw "Download failed" }
+          ./scripts/test-updater.ps1 -From release/previous/LookHere.exe
       - uses: actions/upload-artifact@v4
         with:
           name: LookHere-win-x64
           path: release/assets/*
           compression-level: 0
           if-no-files-found: error
+  # A version tag prepares a draft release from the files tested above. Publishing it stays a manual step.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: LookHere-win-x64
+          path: assets
+      - name: Check files and create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_REF_NAME" = "v$(jq -r .version assets/manifest.json)"
+          (cd assets && tr -d '\r' < SHA256SUMS.txt | sha256sum --check --strict)
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "$GITHUB_REF_NAME already has a release."
+            exit 0
+          fi
+          gh release create "$GITHUB_REF_NAME" assets/* --draft --verify-tag --title "LookHere $GITHUB_REF_NAME" --notes-file RELEASE.md

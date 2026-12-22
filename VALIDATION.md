@@ -1,5 +1,16 @@
 # LookHere validation
 
+## 0.6.8 on Windows x64
+
+- `npm test`: 36 relay tests pass. New tests cover streams held while the Discord bot reconnects, a verified owner replacing a dead session, a reused invite code, viewers kept after a burst of messages, and sign-in checks during a Discord outage.
+- `npm run test:standalone`: passes. The new `scripts/test-recovery.mjs` runs two people with the real app logic, overlay, relay and bot client against stand-ins for Discord. In 11 scenarios both keep sharing and pointing without a click: a missed, moved or hidden video, a bot reconnect, an empty relay answer, a relay restart, a restarted stream, 25 seconds without internet, a crashed app and a reopened app. Stop Sharing stays in effect and leaving the call still disconnects.
+- 0.6.7 failed nine of the ten scenarios that existed when it was measured. The failures included the one-sided state people reported: a friend could still point while your own choice to watch was gone.
+- With the previous relay, the 0.6.8 app passes nine scenarios adapted to it, so app and relay can be updated in either order.
+- `npm run test:windows`: passes, with new checks for sign-in during Discord errors, a busy sign-in file, damaged settings and overlay layers.
+- `scripts/package.ps1 -TestSetup`: passes. GitHub's build now also lets the published version update itself to the new build and tests a damaged and a failing update.
+- Finding the video in a private, headless Edge page with Discord's labels: a check takes about 0.5 ms instead of 150 ms, and a moved or switched stream is noticed within about 0.3 seconds.
+- Not verified: a real Discord call between two PCs, and video detection in a live Discord window.
+
 ## 0.6.6 on Windows x64
 
 Added raster checks for uniform brightness across rainbow joins at three ages, unchanged pixels before the first turn, and stable overlay placement when the stroke stays inside the allocated surface. The existing zigzag centerline and connected squiggle checks also pass.
