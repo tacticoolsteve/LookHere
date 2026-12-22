@@ -462,6 +462,27 @@ export class DiscordBot {
 }
 
 export const DISCORD_API = "https://discord.com/api/v10";
+/** Discord wants bots to name themselves in this form and may block those that do not. */
+const USER_AGENT = "DiscordBot (relay, 1.0)";
+
+/** Discord gave no usable answer, which says nothing about the token. */
+export class DiscordUnavailable extends Error {
+    /** @param retryAfterMs How long Discord asked to be left alone, or 0. */
+    constructor(readonly reason: string, readonly retryAfterMs = 0) {
+        super("Discord unavailable: " + reason);
+    }
+}
+
+/** Hosting providers share their addresses between customers, and Cloudflare blocks an address for all of them. */
+async function refusal(response: Response): Promise<DiscordUnavailable> {
+    const text = (await response.text().catch(() => "")).slice(0, 8192).replace(/<[^>]*>/g, " ");
+    const cloudflare = /error(?: code)?:?\s*(1\d{3})\b/i.exec(text)?.[1];
+    const seconds = Number(response.headers.get("retry-after"));
+    const wait = seconds > 0 ? Math.min(seconds, 3600) : response.status === 429 ? 60 : 0;
+    return new DiscordUnavailable("HTTP " + response.status
+        + (cloudflare ? ", blocked by Cloudflare (error " + cloudflare + ")" : "")
+        + (wait ? ", asks to wait " + Math.ceil(wait) + " s" : ""), wait * 1000);
+}
 
 /** Checks an OAuth2 access token with the official /oauth2/@me endpoint. Never logs the token. */
 export async function verifyDiscordToken(
@@ -472,11 +493,12 @@ export async function verifyDiscordToken(
     if (typeof token !== "string" || token.length < 20 || token.length > 256 || /[\s]/.test(token)) return null;
     try {
         const response = await fetchImpl(`${DISCORD_API}/oauth2/@me`, {
-            headers: { Authorization: `Bearer ${token}` },
+            headers: { Authorization: `Bearer ${token}`, "User-Agent": USER_AGENT },
             signal: AbortSignal.timeout(6000)
         });
-        if (response.status === 401 || response.status === 403) return null;
-        if (!response.ok) throw new Error("Discord unavailable");
+        // A token that Discord does not accept is always 401 here. 403 means this server is blocked, not the person.
+        if (response.status === 401) return null;
+        if (!response.ok) throw await refusal(response);
         const auth = await response.json() as any;
         if (auth?.application?.id !== clientId || !Array.isArray(auth.scopes) || !auth.scopes.includes("identify")
             || !(Date.parse(auth.expires) > Date.now())) return null;
@@ -486,8 +508,10 @@ export async function verifyDiscordToken(
             ? body.global_name.trim()
             : typeof body.username === "string" && body.username.trim() ? body.username.trim() : "Discord user";
         return { id: body.id, username: username.slice(0, 64), handle: typeof body.username === "string" ? body.username : undefined, expires: Date.parse(auth.expires), ...(typeof body.avatar === "string" && /^(a_)?[a-f0-9]{32}$/.test(body.avatar) ? { avatar: body.avatar } : {}) };
-    } catch {
-        throw new Error("Discord unavailable");
+    } catch (error) {
+        if (error instanceof DiscordUnavailable) throw error;
+        const cause = (error as { cause?: { code?: string; }; name?: string; }) ?? {};
+        throw new DiscordUnavailable(cause.cause?.code ?? cause.name ?? "no answer");
     }
 }
 
@@ -515,11 +539,28 @@ export function createDiscordIntegration(options: DiscordIntegrationOptions = {}
     const verify = options.verify ?? ((token: string) => verifyDiscordToken(token, clientId));
     const cache = new Map<string, { user: DiscordUser; recheckAt: number; trustedUntil: number; }>();
     const checks = new Map<string, Promise<DiscordUser | null>>();
+    /** Discord asked to be left alone until then. Asking anyway only makes a block last longer. */
+    let pausedUntil = 0;
+    let trouble = "";
+    let troubleLoggedAt = 0;
+
+    function noteFailure(error: unknown): void {
+        const now = Date.now();
+        const reason = error instanceof DiscordUnavailable ? error.reason : "no answer";
+        if (error instanceof DiscordUnavailable && error.retryAfterMs > 0) pausedUntil = now + error.retryAfterMs;
+        if (trouble && now - troubleLoggedAt < 60000) return;
+        trouble = reason;
+        troubleLoggedAt = now;
+        options.log?.("Discord cannot confirm sign-ins right now: " + reason);
+    }
 
     function check(key: string, token: string): Promise<DiscordUser | null> {
         const running = checks.get(key);
         if (running) return running;
+        if (Date.now() < pausedUntil) return Promise.reject(new DiscordUnavailable("waiting as Discord asked"));
         const started = verify(token).then(user => {
+            if (trouble) options.log?.("Discord confirms sign-ins again");
+            trouble = "";
             cache.delete(key);
             if (user) {
                 const now = Date.now();
@@ -529,6 +570,7 @@ export function createDiscordIntegration(options: DiscordIntegrationOptions = {}
             }
             return user;
         }).catch(error => {
+            noteFailure(error);
             const known = cache.get(key);
             if (known) known.recheckAt = Math.min(Date.now() + 15000, known.trustedUntil);
             throw error;

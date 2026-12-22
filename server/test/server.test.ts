@@ -3,7 +3,7 @@ import { connect } from "node:net";
 import test from "node:test";
 import { WebSocket, WebSocketServer } from "ws";
 
-import { createDiscordIntegration, DiscordBot, verifyDiscordToken, VoiceDirectory } from "../src/discord.js";
+import { createDiscordIntegration, DiscordBot, DiscordUnavailable, verifyDiscordToken, VoiceDirectory } from "../src/discord.js";
 import { LIMITS, PALETTE } from "../src/protocol.js";
 import { createLookHereServer } from "../src/server.js";
 import { Client, discoveryKey, post, startRelay } from "./helpers.js";
@@ -841,6 +841,48 @@ test("Discord OAuth checks app, identify scope and expiry, and separates outages
     assert.equal(await check({ application: { id: "22222" } }), null);
     assert.equal(await check({ expires: new Date(0).toISOString() }), null);
     await assert.rejects(verifyDiscordToken(token, "12345", async () => new Response(null, { status: 503 })));
+    assert.equal(await verifyDiscordToken(token, "12345", async () => new Response("{}", { status: 401 })), null);
+});
+
+test("a blocked server is told apart from a rejected token, and the log says why", async () => {
+    const token = "t".repeat(32);
+    const answer = (body: string, status: number, headers = {}) =>
+        verifyDiscordToken(token, "12345", async () => new Response(body, { status, headers }));
+    const refused = (reason: RegExp, retryAfterMs: number) => (error: unknown) => {
+        assert.ok(error instanceof DiscordUnavailable);
+        assert.match(error.reason, reason);
+        assert.equal(error.retryAfterMs, retryAfterMs);
+        assert.ok(!error.message.includes(token));
+        return true;
+    };
+    await assert.rejects(answer("error code: 1015", 429, { "retry-after": "2712" }), refused(/^HTTP 429, blocked by Cloudflare \(error 1015\), asks to wait 2712 s$/, 2712000));
+    await assert.rejects(answer("<h1>Error <span>1015</span></h1>", 429), refused(/Cloudflare \(error 1015\)/, 60000));
+    await assert.rejects(answer("error code: 1020", 403), refused(/^HTTP 403, blocked by Cloudflare/, 0));
+    await assert.rejects(answer("{}", 429, { "retry-after": "999999" }), refused(/3600 s/, 3600000));
+    await assert.rejects(verifyDiscordToken(token, "12345", async () => { throw new TypeError("fetch failed", { cause: { code: "ENOTFOUND" } }); }), refused(/^ENOTFOUND$/, 0));
+});
+
+test("the relay waits as long as Discord asks and says so once in the log", async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    const lines: string[] = [];
+    let asked = 0;
+    let blocked = true;
+    const discord = createDiscordIntegration({ botToken: "x".repeat(40), clientId: "12345678", log: line => lines.push(line), verify: async () => {
+        asked++;
+        if (blocked) throw new DiscordUnavailable("HTTP 429, asks to wait 300 s", 300000);
+        return { id: "42", username: "Sam" };
+    } });
+    const ask = (who: string) => discord.verifyUser(who.repeat(30));
+    await assert.rejects(ask("a"));
+    await assert.rejects(ask("a"));
+    await assert.rejects(ask("b"));
+    assert.equal(asked, 1, "nobody else is checked during the wait either");
+    assert.deepEqual(lines, ["Discord cannot confirm sign-ins right now: HTTP 429, asks to wait 300 s"]);
+    blocked = false;
+    t.mock.timers.tick(301000);
+    assert.equal((await ask("a"))?.id, "42");
+    assert.equal(lines.at(-1), "Discord confirms sign-ins again");
+    await discord.close();
 });
 
 test("voice grants are role-bound and single use, channel moves revoke sockets, manual remains online", async t => {
