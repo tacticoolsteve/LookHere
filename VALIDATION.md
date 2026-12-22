@@ -1,5 +1,16 @@
 # LookHere validation
 
+## 0.6.5 on Windows x64
+
+Run the local benchmark described below with --wiggle or --zigzag after the executable path. Each mode sends 180 rainbow points at a nominal 32 ms interval. These are single runs with the same script and local relay. CPU is a percentage of one core during drawing. Memory is the overlay working set at the end of drawing.
+
+| Motion | 0.6.4 CPU | 0.6.5 CPU | 0.6.4 MiB | 0.6.5 MiB | Received frames | JSON bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Fast squiggle | 93.29% | 42.28% | 83.37 | 84.68 | 180 | 11818 |
+| Sharp zigzag | 89.27% | 37.35% | 85.10 | 86.88 | 180 | 11079 |
+
+The Windows tests sample the zigzag centerline at four fade ages and check pixel connectivity along a separate 80-point squiggle. The benchmark counts relay frames at the host socket. It does not measure displayed frame times or real Discord latency.
+
 ## 0.6.1 on Windows x64
 
 - Stroke rendering now uses one centripetal Catmull-Rom curve per stroke, sampled along each input segment and drawn in 16 fade bands as continuous paths with flat joins. The per-segment round caps and single-point dots are gone.

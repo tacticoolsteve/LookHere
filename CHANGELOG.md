@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.5
+
+- Fast strokes now keep sharp turns and join color changes with rounded edges. Local drawing samples movement between network updates. The overlay reuses its Windows drawing surface and skips the wide glow on fast sweeps.
+
 ## 0.6.4
 
 - Choose Rainbow under Settings > Cursor Color for a soft five-second color cycle. Pings keep their starting color and drawings leave multicolor trails. Older versions see lavender.

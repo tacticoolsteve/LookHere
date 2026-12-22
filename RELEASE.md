@@ -1,5 +1,3 @@
-LookHere 0.6.4 for Windows x64
+LookHere 0.6.5 for Windows x64
 
-Choose Rainbow under Settings > Cursor Color for a soft five-second color cycle. Pings keep their starting color and drawings leave multicolor trails. Older versions see lavender.
-
-LookHere now monitors the incoming overlay separately from watching, retries stalled connections and recovers from repeated rendering failures. Drawing reuses temporary buffers.
+Fast strokes now keep sharp turns and join color changes with rounded edges. Local drawing samples movement between network updates. The overlay reuses its Windows drawing surface and skips the wide glow on fast sweeps.

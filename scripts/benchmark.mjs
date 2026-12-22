@@ -5,6 +5,8 @@ import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { createLookHereServer } from "../server/dist/src/server.js";
 
+const zigzag = process.argv.includes('--zigzag');
+const wiggle = zigzag || process.argv.includes("--wiggle");
 const server = createLookHereServer();
 const base = "http://127.0.0.1:" + await server.listen(0);
 const discoveryKey = randomBytes(16).toString("hex");
@@ -18,7 +20,7 @@ const session = await post("");
 async function connect(role, token) {
     const ws = new WebSocket(session.wsUrl);
     await once(ws, "open");
-    ws.send(JSON.stringify({ t: "auth", role, token, sessionId: session.sessionId }));
+    ws.send(JSON.stringify({ t: "auth", role, token, ...(wiggle && role === "viewer" ? { cursorColor: "#B49AFB" } : {}), sessionId: session.sessionId }));
     await once(ws, "message");
     return ws;
 }
@@ -68,14 +70,15 @@ try {
         }
     };
     const drawStart = stats();
-    const frames = 75;
+    const frames = wiggle ? 180 : 75;
     for (let i = 0; i < frames; i++) {
         const t = i / (frames - 1);
-        const x = Math.round((0.15 + 0.7 * t) * 10000) / 10000;
-        const y = Math.round((0.46 + 0.12 * Math.sin(t * Math.PI * 2)) * 10000) / 10000;
+        const x = Math.round((zigzag ? 0.1 + 0.8 * Math.abs((i % 40) / 20 - 1) : wiggle ? 0.5 + 0.40 * Math.sin(t * Math.PI * 18) : 0.15 + 0.7 * t) * 10000) / 10000;
+        const y = Math.round((zigzag ? 0.16 + 0.68 * Math.abs((i % 8) / 4 - 1) : wiggle ? 0.5 + 0.34 * Math.sin(t * Math.PI * 46) : 0.46 + 0.12 * Math.sin(t * Math.PI * 2)) * 10000) / 10000;
         viewer.send(JSON.stringify({ t: "d", s: 1, x, y }));
         await delay(32);
     }
+    if (wiggle) await delay(100);
     const drawActive = stats();
     await delay(1200);
     const drawEnd = stats();

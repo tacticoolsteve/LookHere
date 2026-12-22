@@ -54,7 +54,7 @@ static class Test
         var release = Release.Parse(File.ReadAllBytes("release/assets/manifest.json"));
         var appBytes = File.ReadAllBytes("release/bundle/LookHere.exe");
         Updates.Verify(appBytes, release.Components["launcher"].Sha256);
-        Assert(Updates.Names.Count == 1 && release.Version == "0.6.4"
+        Assert(Updates.Names.Count == 1 && release.Version == "0.6.5"
             && Directory.GetFiles("release/bundle").Length == 1, "one app, no plugin or separate overlay");
         appBytes[0] ^= 1;
         try { Updates.Verify(appBytes, release.Components["launcher"].Sha256); throw new Exception("Bad hash accepted"); }
@@ -210,10 +210,10 @@ static class Test
             && Standalone.InstructionText(null, false) == "Hold Left Shift To Point · Middle Click To Ping", "drawing instruction text reflects the hotkey and setting");
         Assert(UpdateCard.For(false, false, null) == new UpdateCardContent("Check For Updates", null, true, false)
             && UpdateCard.For(true, false, null) == new UpdateCardContent("Checking For Updates...", null, false, false)
-            && UpdateCard.For(true, true, "0.6.4") == new UpdateCardContent("Checking For Updates...", null, false, false)
-            && UpdateCard.For(false, true, "0.6.4") == new UpdateCardContent("Update Now", "v0.6.4", false, true)
+            && UpdateCard.For(true, true, "0.6.5") == new UpdateCardContent("Checking For Updates...", null, false, false)
+            && UpdateCard.For(false, true, "0.6.5") == new UpdateCardContent("Update Now", "v0.6.5", false, true)
             && UpdateCard.For(false, true, null) == new UpdateCardContent("Check For Updates", null, true, false)
-            && UpdateCard.For(false, false, "0.6.4") == new UpdateCardContent("Check For Updates", null, true, false), "update card states");
+            && UpdateCard.For(false, false, "0.6.5") == new UpdateCardContent("Check For Updates", null, true, false), "update card states");
         var trails = new DrawingState();
         var trailColor = Color.FromArgb(0x25, 0xD9, 0xBE);
         trails.Add("a:1", "a", trailColor, 0.25, 0.5, 1000);
@@ -228,7 +228,7 @@ static class Test
         trails.Clear();
         Assert(!trails.Any && trails.PointCount == 0, "drawing cleanup clears all strokes");
         for (int i = 0; i < 4000; i++) trails.Add("c:1", "c", trailColor, i / 5000.0, 0.5, 6000 + i);
-        Assert(trails.PointCount == 160, "drawing stroke point count is bounded");
+        Assert(trails.PointCount == 208, "drawing stroke point count is bounded");
         for (int i = 0; i < 300; i++) trails.Add("s" + i, "d", trailColor, i / 1000.0, 0.25, 7000 + i);
         Assert(trails.PointCount <= 2048, "drawing memory is bounded across many strokes");
         Assert(Standalone.VirtualKey("VK:5") == 5 && Standalone.DisplayHotkey("VK:5") == "Mouse 4", "recorded side button");
@@ -298,6 +298,68 @@ static class Test
             Glyphs.DrawTrail(canvas, fade, trailColor, 3200, 1f, 240, 120);
             int olderAlpha = bitmap.GetPixel(60, 60).A, newerAlpha = bitmap.GetPixel(180, 60).A;
             Assert(newerAlpha >= 180 && olderAlpha > 10 && olderAlpha < newerAlpha / 2, "older parts of a stroke fade before newer parts");
+        }
+        // Inspect the same premultiplied bitmap used by UpdateLayeredWindow.
+        foreach (int width in new[] { 1920, 2560 })
+        {
+            int height = width * 9 / 16;
+            using var layer = new LayerBitmap(width, height);
+            using var g = Graphics.FromImage(layer.Image);
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+            var zig = new List<TrailPoint>();
+            for (int i = 0; i <= 40; i++)
+                zig.Add(new TrailPoint { X = .1 + .02 * i, Y = .16 + .68 * Math.Abs(i % 8 / 4d - 1),
+                    AtMs = 32 * i, Tint = Rainbow.At(32 * i) });
+            int gaps = 0, checkedPixels = 0;
+            foreach (int age in new[] { 0, 130, 530, 1030 })
+            {
+                g.Clear(Color.Transparent);
+                Glyphs.DrawTrail(g, zig, Color.Blue, 1280 + age, height / 1080f, width, height);
+                g.Flush();
+                for (int i = 1; i < zig.Count; i++)
+                {
+                    var a = zig[i - 1]; var b = zig[i];
+                    for (int j = 0; j <= height / 4; j++)
+                    {
+                        double t = 4d * j / height;
+                        int x = (int)Math.Round(width * (a.X + (b.X - a.X) * t));
+                        int y = (int)Math.Round(height * (a.Y + (b.Y - a.Y) * t));
+                        if (layer.Image.GetPixel(x, y).A < 20) gaps++;
+                        checkedPixels++;
+                    }
+                }
+            }
+            Assert(gaps == 0, $"rainbow zigzag at {height}p has {gaps} gaps in {checkedPixels} samples");
+        }
+        using (var layer = new LayerBitmap(960, 540))
+        using (var g = Graphics.FromImage(layer.Image))
+        {
+            const int w = 960, h = 540;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.Clear(Color.Transparent);
+            var wave = new List<TrailPoint>();
+            for (int i = 0; i < 80; i++)
+            {
+                double a = Math.PI * i / 179;
+                wave.Add(new TrailPoint { X = .5 + .4 * Math.Sin(18 * a), Y = .5 + .34 * Math.Sin(46 * a),
+                    AtMs = 32 * i, Tint = Rainbow.At(32 * i) });
+            }
+            Glyphs.DrawTrail(g, wave, Color.Blue, 2550, 1f, w, h);
+            g.Flush();
+            // Flood fill nontransparent pixels from the beginning through every turn.
+            var seen = new bool[w * h];
+            var queue = new Queue<int>();
+            int Pixel(TrailPoint p) => (int)Math.Round(p.Y * h) * w + (int)Math.Round(p.X * w);
+            queue.Enqueue(Pixel(wave[0]));
+            while (queue.TryDequeue(out int pixel))
+            {
+                if ((uint)pixel >= seen.Length || seen[pixel] || layer.Image.GetPixel(pixel % w, pixel / w).A < 10) continue;
+                seen[pixel] = true;
+                queue.Enqueue(pixel - 1); queue.Enqueue(pixel + 1);
+                queue.Enqueue(pixel - w); queue.Enqueue(pixel + w);
+            }
+            Assert(wave.All(p => seen[Pixel(p)]), "fast rainbow squiggle connects every sample");
         }
         Directory.Delete(temp, true);
     }

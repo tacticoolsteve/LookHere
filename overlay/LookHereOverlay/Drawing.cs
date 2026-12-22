@@ -33,7 +33,7 @@ internal sealed class TrailPoint
 internal sealed class DrawingState
 {
     private const int MaxStrokes = 128;
-    private const int MaxPointsPerStroke = 160;
+    private const int MaxPointsPerStroke = 208; // Three seconds of local samples at the 16 ms input cadence.
     private const int MaxPoints = 2048;
 
     internal sealed class Stroke

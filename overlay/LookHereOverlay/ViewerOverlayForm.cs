@@ -54,7 +54,7 @@ internal sealed class ViewerOverlayForm : Form
     private Rectangle _bounds;
     private double? _aspect;
     private Rectangle _surface;
-    private Bitmap? _bitmap;
+    private LayerBitmap? _bitmap;
     private Graphics? _canvas;
     private long _lastAnimMs;
     private bool _layerErrorLogged;
@@ -79,6 +79,7 @@ internal sealed class ViewerOverlayForm : Form
     private bool _ringVisible;
     private bool _hasPending;
     private long _lastSendMs;
+    private long _nextDrawMs;
     private long _ringExpiresAt;
     private long _pingSeq;
     private double _lastSentX = -1;
@@ -617,8 +618,8 @@ internal sealed class ViewerOverlayForm : Form
         else peer.Color = color;
         if (_pointers.TryGetValue(id, out var pointer))
         {
-            pointer.TargetX = x;
-            pointer.TargetY = y;
+            pointer.X = pointer.TargetX = x;
+            pointer.Y = pointer.TargetY = y;
         }
         else
         {
@@ -776,7 +777,13 @@ internal sealed class ViewerOverlayForm : Form
                 // One drawing frame per tick also moves the pointer, so it stays inside the relay rate limit.
                 bool first = _lastDrawX < 0;
                 bool drawMoved = first || x != _lastDrawX || y != _lastDrawY;
-                bool due = first || now - _lastSendMs >= DrawIntervalMs;
+                // Account for timer jitter without sending catch-up bursts.
+                bool due = first || now >= _nextDrawMs;
+                if (!first && (!due || !drawMoved))
+                {
+                    _drawing.Add(_localStrokeKey, "local", _selfColor, x, y, _clock.ElapsedMilliseconds);
+                    EnsureAnimation();
+                }
                 if (drawMoved && due)
                 {
                     if (SendViewer(new Dictionary<string, object?> { ["t"] = "d", ["s"] = _drawSeq, ["x"] = x, ["y"] = y }))
@@ -785,6 +792,8 @@ internal sealed class ViewerOverlayForm : Form
                         _shown = true;
                         _lastSentX = x;
                         _lastSentY = y;
+                        _nextDrawMs = first ? now + DrawIntervalMs :
+                            Math.Max(now + 16, _nextDrawMs + DrawIntervalMs);
                         _lastDrawX = x;
                         _lastDrawY = y;
                         _lastSendMs = now;
@@ -858,7 +867,7 @@ internal sealed class ViewerOverlayForm : Form
             }
         }
         if (_ringVisible && Rainbow.Is(_selfColor)) EnsureAnimation();
-        if (changed) Draw();
+        if (changed && !_animTimer.Enabled) Draw();
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -939,8 +948,8 @@ internal sealed class ViewerOverlayForm : Form
         _canvas = null;
         _bitmap = null;
 
-        _bitmap = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
-        _canvas = Graphics.FromImage(_bitmap);
+        _bitmap = new LayerBitmap(width, height);
+        _canvas = Graphics.FromImage(_bitmap.Image);
         _canvas.SmoothingMode = SmoothingMode.AntiAlias;
         _canvas.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         _canvas.PixelOffsetMode = PixelOffsetMode.HighQuality;
@@ -968,7 +977,10 @@ internal sealed class ViewerOverlayForm : Form
             foreach (var p in _pings) Include(CaptureArea.Pixel(p.X, _bounds.Width), CaptureArea.Pixel(p.Y, _bounds.Height), 48);
             if (_ringVisible) Include(CaptureArea.Pixel(_selfX, _bounds.Width), CaptureArea.Pixel(_selfY, _bounds.Height), 40);
             _drawing.CollectBounds((x, y) => Include(CaptureArea.Pixel(x, _bounds.Width), CaptureArea.Pixel(y, _bounds.Height), 24));
-            int w = Math.Min(area.Width, _bounds.Width), h = Math.Min(area.Height, _bounds.Height);
+            // Bucket changing stroke bounds to avoid reallocating for every pixel.
+            int step = _drawing.Any ? 128 : 1;
+            int w = Math.Min((area.Width + step - 1) / step * step, _bounds.Width);
+            int h = Math.Min((area.Height + step - 1) / step * step, _bounds.Height);
             _surface = new Rectangle(Math.Clamp(area.X, 0, _bounds.Width - w),
                 Math.Clamp(area.Y, 0, _bounds.Height - h), w, h);
         }
@@ -1008,7 +1020,8 @@ internal sealed class ViewerOverlayForm : Form
         if (_bitmap == null) return;
         IntPtr screenDc = NativeMethods.GetDC(IntPtr.Zero);
         IntPtr memoryDc = NativeMethods.CreateCompatibleDC(screenDc);
-        IntPtr hBitmap = _bitmap.GetHbitmap(Color.FromArgb(0));
+        _canvas!.Flush(FlushIntention.Sync);
+        IntPtr hBitmap = _bitmap.Handle;
         IntPtr oldObject = NativeMethods.SelectObject(memoryDc, hBitmap);
         try
         {
@@ -1042,7 +1055,6 @@ internal sealed class ViewerOverlayForm : Form
         finally
         {
             NativeMethods.SelectObject(memoryDc, oldObject);
-            NativeMethods.DeleteObject(hBitmap);
             NativeMethods.DeleteDC(memoryDc);
             NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
         }

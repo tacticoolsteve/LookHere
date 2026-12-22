@@ -35,7 +35,7 @@ internal sealed class OverlayForm : Form
     private Rectangle _surface;
     private nint _window;
     private Rectangle _bounds;
-    private Bitmap? _bitmap;
+    private LayerBitmap? _bitmap;
     private Graphics? _canvas;
     private long _lastAnimMs;
     private bool _started;
@@ -234,8 +234,8 @@ internal sealed class OverlayForm : Form
         _canvas = null;
         _bitmap = null;
 
-        _bitmap = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
-        _canvas = Graphics.FromImage(_bitmap);
+        _bitmap = new LayerBitmap(width, height);
+        _canvas = Graphics.FromImage(_bitmap.Image);
         _canvas.SmoothingMode = SmoothingMode.AntiAlias;
         _canvas.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         _canvas.PixelOffsetMode = PixelOffsetMode.HighQuality;
@@ -610,8 +610,8 @@ internal sealed class OverlayForm : Form
         else viewer.Color = color;
         if (_pointers.TryGetValue(id, out var pointer))
         {
-            pointer.TargetX = x;
-            pointer.TargetY = y;
+            pointer.X = pointer.TargetX = x;
+            pointer.Y = pointer.TargetY = y;
         }
         else
         {
@@ -664,7 +664,10 @@ internal sealed class OverlayForm : Form
             foreach (var p in _pointers.Values) Include(p.X, p.Y, _payload.ShowNames ? 250 : 48);
             foreach (var p in _pings) Include(p.X, p.Y, 48);
             _drawing.CollectBounds((x, y) => Include(x, y, 24));
-            int w = Math.Min(area.Width, _bounds.Width), h = Math.Min(area.Height, _bounds.Height);
+            // Bucket changing stroke bounds to avoid reallocating for every pixel.
+            int step = _drawing.Any ? 128 : 1;
+            int w = Math.Min((area.Width + step - 1) / step * step, _bounds.Width);
+            int h = Math.Min((area.Height + step - 1) / step * step, _bounds.Height);
             _surface = new Rectangle(Math.Clamp(area.X, 0, _bounds.Width - w),
                 Math.Clamp(area.Y, 0, _bounds.Height - h), w, h);
         }
@@ -685,7 +688,8 @@ internal sealed class OverlayForm : Form
         if (_bitmap == null) return;
         IntPtr screenDc = NativeMethods.GetDC(IntPtr.Zero);
         IntPtr memoryDc = NativeMethods.CreateCompatibleDC(screenDc);
-        IntPtr hBitmap = _bitmap.GetHbitmap(Color.FromArgb(0));
+        _canvas!.Flush(FlushIntention.Sync);
+        IntPtr hBitmap = _bitmap.Handle;
         IntPtr oldObject = NativeMethods.SelectObject(memoryDc, hBitmap);
         try
         {
@@ -720,7 +724,6 @@ internal sealed class OverlayForm : Form
         finally
         {
             NativeMethods.SelectObject(memoryDc, oldObject);
-            NativeMethods.DeleteObject(hBitmap);
             NativeMethods.DeleteDC(memoryDc);
             NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
         }

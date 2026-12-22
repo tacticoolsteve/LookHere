@@ -144,6 +144,7 @@ internal static class Glyphs
         public float Y;
         public float Life;
         public Color Tint;
+        public bool Fast;
     }
 
     private static float CatmullRom(float a0, float a1, float a2, float a3, float t0, float t1, float t2, float t3, float t)
@@ -192,6 +193,11 @@ internal static class Glyphs
             float chord = MathF.Sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1));
             if (chord < 0.01f) continue;
 
+            // Preserve sharp reversals. A long chord or hairpin must not bow
+            // away from the input when the following sample arrives.
+            float ax = x1 - x0, ay = y1 - y0, bx = x2 - x1, by = y2 - y1;
+            bool direct = chord > 96 * unit || ax * bx + ay * by < 0 ||
+                bx * (x3 - x2) + by * (y3 - y2) < 0;
             // Centripetal Catmull-Rom smoothly rounds corners and circles without overshoot loops.
             float k01 = MathF.Sqrt(MathF.Max(MathF.Sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)), 0.0001f));
             float k12 = MathF.Sqrt(chord);
@@ -200,7 +206,7 @@ internal static class Glyphs
             float t1 = k01;
             float t2 = t1 + k12;
             float t3 = t2 + k23;
-            int steps = Math.Clamp((int)MathF.Ceiling(chord / (5f * unit)), 2, 12);
+            int steps = direct ? Math.Clamp((int)((points[i2].AtMs - points[i1].AtMs) / 64), 1, 24) : Math.Clamp((int)MathF.Ceiling(chord / (5f * unit)), 2, 12);
             long at1 = points[i1].AtMs;
             long at2 = points[i2].AtMs;
             for (int s = 0; s < steps; s++)
@@ -211,8 +217,9 @@ internal static class Glyphs
                 samples.Add(new TrailSample
                 {
                     Tint = points[i1].Tint,
-                    X = CatmullRom(x0, x1, x2, x3, t0, t1, t2, t3, t),
-                    Y = CatmullRom(y0, y1, y2, y3, t0, t1, t2, t3, t),
+                    Fast = chord > 96 * unit,
+                    X = direct ? x1 + bx * fraction : CatmullRom(x0, x1, x2, x3, t0, t1, t2, t3, t),
+                    Y = direct ? y1 + by * fraction : CatmullRom(y0, y1, y2, y3, t0, t1, t2, t3, t),
                     Life = Math.Clamp(1f - age / (float)TrailFadeMs, 0f, 1f)
                 });
             }
@@ -220,6 +227,7 @@ internal static class Glyphs
         samples.Add(new TrailSample
         {
             Tint = points[lastPoint].Tint,
+            Fast = samples.Count > 0 && samples[^1].Fast,
             X = CaptureArea.Pixel(points[lastPoint].X, width),
             Y = CaptureArea.Pixel(points[lastPoint].Y, height),
             Life = Math.Clamp(1f - (nowMs - points[lastPoint].AtMs) / (float)TrailFadeMs, 0f, 1f)
@@ -247,14 +255,14 @@ internal static class Glyphs
             int start = index - 1;
             int end = index;
             while (end + 1 < samples.Count && TrailBand(samples[end + 1].Life, Bands) == band
-                && samples[end + 1].Tint == samples[index].Tint) end++;
-            if (!samples[index].Tint.IsEmpty) color = samples[index].Tint;
+                && samples[end].Fast == samples[index - 1].Fast && samples[end].Tint == samples[index - 1].Tint) end++;
+            if (!samples[start].Tint.IsEmpty) color = samples[start].Tint;
             float life = (band + 0.5f) / Bands;
-            bool roundStart = start == 0;
-            bool roundEnd = end == samples.Count - 1;
+            // A round core covers the outside wedge between adjacent color bands.
             float w = Math.Max(1.2f, baseWidth * (0.4f + 0.6f * life));
-            glowPen.StartCap = corePen.StartCap = roundStart ? LineCap.Round : LineCap.Flat;
-            glowPen.EndCap = corePen.EndCap = roundEnd ? LineCap.Round : LineCap.Flat;
+            glowPen.StartCap = start == 0 ? LineCap.Round : LineCap.Flat;
+            glowPen.EndCap = end == samples.Count - 1 ? LineCap.Round : LineCap.Flat;
+            corePen.StartCap = corePen.EndCap = LineCap.Round;
             glowPen.Color = Color.FromArgb((int)(50f * life), color);
             glowPen.Width = w * 1.85f + 2f * unit;
             corePen.Color = Color.FromArgb((int)(240f * life), color);
@@ -262,7 +270,8 @@ internal static class Glyphs
             int length = end - start + 1;
             Span<PointF> bandPoints = length <= buffer.Length ? buffer[..length] : new PointF[length];
             for (int k = start; k <= end; k++) bandPoints[k - start] = new PointF(samples[k].X, samples[k].Y);
-            graphics.DrawLines(glowPen, bandPoints);
+            // Skip the wide halo on fast sweeps without changing already painted segments.
+            if (!samples[start].Fast) graphics.DrawLines(glowPen, bandPoints);
             graphics.DrawLines(corePen, bandPoints);
             index = end + 1;
         }
