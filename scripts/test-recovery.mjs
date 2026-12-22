@@ -8,9 +8,9 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import test, { describe } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { createDiscordIntegration } from "../server/dist/src/discord.js";
+import { createDiscordIntegration, DiscordUnavailable } from "../server/dist/src/discord.js";
 import { createLookHereServer } from "../server/dist/src/server.js";
-import { startGateway } from "../server/dist/test/helpers.js";
+import { startDiscord, startGateway } from "../server/dist/test/helpers.js";
 
 // Two people share with and point at each other, using the real app, overlay, relay and Discord bot client.
 // Then something goes wrong, and both must be able to share and point again without a click.
@@ -121,7 +121,8 @@ async function connection(relayPort) {
 }
 
 class Person {
-    constructor(key, friend, home) {
+    constructor(key, friend, home, discordPort) {
+        this.discordPort = discordPort;
         this.id = PEOPLE[key].id;
         this.name = PEOPLE[key].name;
         this.key = key;
@@ -134,7 +135,7 @@ class Person {
         this.state = {};
         this.line = await connection(relayPort);
         this.app = spawn("tests/standalone/bin/Debug/net10.0-windows/Fixture.exe", [this.key, "--drive", this.home],
-            { windowsHide: true, env: { ...process.env, TEST_PORT: String(this.line.port) }, stdio: ["pipe", "pipe", "inherit"] });
+            { windowsHide: true, env: { ...process.env, TEST_PORT: String(this.line.port), TEST_DISCORD_PORT: String(this.discordPort) }, stdio: ["pipe", "pipe", "inherit"] });
         this.exited = new Promise(resolve => this.app.once("exit", resolve));
         createInterface({ input: this.app.stdout }).on("line", text => {
             this.state = JSON.parse(text);
@@ -159,18 +160,24 @@ class Person {
 }
 
 /** A voice call where both people stream. */
-async function call(t) {
+async function call(t, { blocked = false } = {}) {
     const voice = new Map(Object.values(PEOPLE).map(({ id }) => [id, { user_id: id, channel_id: CHANNEL, self_stream: true }]));
     const gateway = await startGateway(() => ({
         id: GUILD, name: "Friends", channels: [{ id: CHANNEL, type: 2, name: "Voice" }], voice_states: [...voice.values()]
     }));
     // People whose next voice check gets the answer "not in a call".
-    const world = { gateway, empty: new Set() };
+    const identify = token => ({ id: PEOPLE[token[0]].id, username: PEOPLE[token[0]].name, handle: PEOPLE[token[0]].name.toLowerCase() });
+    // Discord as people reach it from home. The relay may be blocked while this works.
+    const web = await startDiscord(token => ({ id: PEOPLE[token[0]].id, username: PEOPLE[token[0]].name.toLowerCase(), global_name: PEOPLE[token[0]].name }));
+    const world = { gateway, web, blocked, empty: new Set() };
     const checking = new AsyncLocalStorage();
     let relay, port = 0;
     world.startRelay = async () => {
-        const discord = createDiscordIntegration({ botToken: "x".repeat(40), clientId: "12345678", gatewayUrl: gateway.url,
-            verify: async token => ({ id: PEOPLE[token[0]].id, username: PEOPLE[token[0]].name, handle: PEOPLE[token[0]].name.toLowerCase() }) });
+        const discord = createDiscordIntegration({ botToken: "x".repeat(40), clientId: "12345678", gatewayUrl: gateway.url, ca: web.ca,
+            verify: async token => {
+                if (world.blocked) throw new DiscordUnavailable("HTTP 429, asks to wait 5 s", 5000);
+                return identify(token);
+            } });
         const lobbyFor = discord.lobbyFor.bind(discord);
         relay = createLookHereServer({ discord: Object.assign(discord, {
             lobbyFor: id => checking.getStore() && world.empty.delete(id) ? null : lobbyFor(id)
@@ -189,11 +196,12 @@ async function call(t) {
     world.port = () => port;
     await world.startRelay();
     const homes = await Promise.all(["A", "B"].map(key => mkdtemp(join(tmpdir(), "LookHere-recovery-" + key + "-"))));
-    const a = world.a = new Person("A", "B", homes[0]), b = world.b = new Person("B", "A", homes[1]);
+    const a = world.a = new Person("A", "B", homes[0], web.port), b = world.b = new Person("B", "A", homes[1], web.port);
     t.after(async () => {
         await Promise.all([a.stop(), b.stop()]);
         await relay.close();
         gateway.close();
+        web.close();
         await Promise.all(homes.map(home => rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })));
     });
     await Promise.all([a, b].map(async person => {
@@ -307,6 +315,38 @@ describe("recovering without a click", { concurrency: Math.max(3, availableParal
         await world.stopRelay();
         await world.startRelay();
         await Promise.all([a, b].map(person => person.until(s => !s.sharing, "notices that the relay lost the stream")));
+        await world.connected(45000);
+    });
+
+    test("Discord blocks the relay, and nobody notices", async t => {
+        const world = await call(t, { blocked: true }), { a, b, web } = world;
+        assert.equal(web.asked.length, 2, "one check for each person");
+        // The new relay remembers nobody, so both have to be checked again.
+        await world.stopRelay();
+        await world.startRelay();
+        await Promise.all([a, b].map(person => person.until(s => !s.sharing, "notices that the relay lost the stream")));
+        await world.connected(45000);
+        assert.equal(web.asked.length, 4);
+    });
+
+    test("Discord confirms nobody for a while", async t => {
+        const world = await call(t), { a, b, web } = world;
+        world.blocked = true;
+        web.close();
+        await world.stopRelay();
+        await world.startRelay();
+        const explains = s => s.relay === "Relay online" && s.hint.startsWith("Discord is not confirming your sign-in");
+        await a.until(explains, "says that Discord is the problem");
+        await b.stop();
+        await b.start(world.port);
+        await b.until(s => explains(s) && s.lobby === "Waiting for Discord…", "says so after a fresh start, too");
+        const since = [a, b].map(person => person.history.length);
+        await delay(4000);
+        for (const [i, person] of [a, b].entries())
+            assert.ok(person.history.slice(since[i]).every(explains), "it does not flicker or blame the relay");
+        world.blocked = false;
+        await b.until(s => s.sharing, "shares again", 45000);
+        b.does("video " + a.name.toLowerCase());
         await world.connected(45000);
     });
 

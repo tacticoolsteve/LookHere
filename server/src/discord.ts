@@ -593,7 +593,7 @@ export function createDiscordIntegration(options: DiscordIntegrationOptions = {}
     const verify = options.verify ?? ((token: string) => verifyDiscordToken(token, clientId));
     const cache = new Map<string, { user: DiscordUser; checkedAt: number; recheckAt: number; trustedUntil: number; }>();
     const checks = new Map<string, Promise<DiscordUser | null>>();
-    /** Discord asked to be left alone until then. Asking anyway only makes a block last longer. */
+    /** Discord asked to be left alone until then, and blocks those who keep asking. */
     let pausedUntil = 0;
     let trouble = "";
     let troubleLoggedAt = 0;

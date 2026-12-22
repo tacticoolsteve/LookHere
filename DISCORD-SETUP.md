@@ -1,4 +1,4 @@
-# Discord and Render setup for LookHere 0.6.8
+# Discord and Render setup for LookHere 0.6.9
 
 The existing web service runs the HTTP relay, WebSocket relay and one bot Gateway connection in a single Node process. Discord handles all media. LookHere uses voice state events without connecting to audio. No worker, database or new web service is required.
 
@@ -9,7 +9,7 @@ The existing web service runs the HTTP relay, WebSocket relay and one bot Gatewa
 
    `http://127.0.0.1:47800/callback`
 
-   Save changes. The Windows launcher listens on loopback during sign-in. It uses authorization code, state, PKCE S256 and the single OAuth scope `identify`. The launcher protects the user's OAuth tokens with Windows DPAPI. Only the short-lived OAuth access token is sent to the relay for verification. The application secret and bot token never go to the launcher. Render needs neither `DISCORD_REDIRECT_URI` nor `DISCORD_CLIENT_SECRET`. Leave the existing secret untouched if another integration uses it.
+   Save changes. The Windows launcher listens on loopback during sign-in. It uses authorization code, state, PKCE S256 and the single OAuth scope `identify`. The launcher protects the user's OAuth tokens with Windows DPAPI. Only the short-lived OAuth access token is sent to the relay for verification. While Discord refuses to answer the relay, the launcher opens a connection to discord.com for it. The relay runs the check over that connection with its own encryption and verifies Discord's certificate. The application secret and bot token never go to the launcher. Render needs neither `DISCORD_REDIRECT_URI` nor `DISCORD_CLIENT_SECRET`. Leave the existing secret untouched if another integration uses it.
 3. Enable **Guild Install** under Installation. Leave **Requires OAuth2 Code Grant** off for the bot invite. Leave all three privileged Gateway toggles off. The code requests `GUILDS` (1) and `GUILD_VOICE_STATES` (128), total 129. Public Client and Public Bot are independent settings. A private bot can be installed by its owner.
 4. A server manager with installation rights can use [Invite LookHere](https://discord.com/oauth2/authorize?client_id=1584265836531679425&scope=bot&permissions=1024&integration_type=0). The installation requests the `bot` scope and View Channels (1024). Check channel and category overrides for each intended voice channel. No administrator, connect, speak, message or privileged member permission is needed. Restrict the bot role to intended channels. Discord controls which voice events arrive. The relay checks actual voice membership for automatic streams.
 
@@ -48,7 +48,8 @@ After approval, use **Manual Deploy → Deploy latest commit** on that branch. C
 
 ## 3. Check status and monitoring
 
-- [Health](https://lookhere-relay.onrender.com/health) should return HTTP 200 with status ok, version 0.6.8, configured true and botReady true. This remains available for manual lobbies during bot outages.
+- [Health](https://lookhere-relay.onrender.com/health) should return HTTP 200 with status ok, version 0.6.9, configured true and botReady true. This remains available for manual lobbies during bot outages.
+- `Discord cannot confirm sign-ins right now: HTTP 429, asks to wait 2366 s` in the Render log means that Discord blocks the address the relay shares with other Render customers. A restart does not help. LookHere 0.6.9 and newer keep working, older versions show Reconnecting until the wait is over. The log says when Discord confirms sign-ins again.
 - [Readiness](https://lookhere-relay.onrender.com/ready) returns 503 when the configured bot is disconnected. Manual-only deployments return 200 with configured false. Check both flags. Gateway READY can precede initial guild snapshots.
 - [Public Discord configuration](https://lookhere-relay.onrender.com/api/discord/config) should show clientId 1584265836531679425 and both flags true. Confirm the bot is online in the server member list. It remains outside the call.
 - In UptimeRobot add an HTTP(s) GET monitor for https://lookhere-relay.onrender.com/health at a five-minute interval. Optionally monitor https://lookhere-relay.onrender.com/ready separately for bot interruptions. Avoid using /ready as the Render health check because restarting a working manual relay during Discord outages interrupts users.
@@ -56,7 +57,7 @@ After approval, use **Manual Deploy → Deploy latest commit** on that branch. C
 
 ## 4. Test with friends
 
-1. Update the launcher and overlay on both PCs to 0.6.8, then open Standalone. If using Vencord, disable the LookHere plugin for this test. Keep automatic matching enabled.
+1. Update the launcher and overlay on both PCs to 0.6.9, then open Standalone. If using Vencord, disable the LookHere plugin for this test. Keep automatic matching enabled.
 2. Sign in from both machines and enter the same server voice channel. Confirm the account, relay, bot and channel indicators. Have A go live and select the monitor, visible window including its frame, or exact captured region. B opens A's stream in Discord and marks the picture area. Allow a few five-second polls.
 3. Hold Left Shift and click at center and corners. Check the bars ignore input and clicks pass through. Repeat on a second monitor at 125% or 150%, fullscreen, windowed, after resizing and with a different aspect ratio. Reselect a custom video region when the Discord layout moves. Confirm the pointer is absent from the outgoing video.
 4. Start B's stream too. Each user should see one viewer and be able to point at the other's stream. Move B alone to another channel. The old stream must stop accepting input. Move A to B and verify matching resumes. Stop Go Live and leave voice.

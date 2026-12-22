@@ -1603,22 +1603,16 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             socket.destroy();
             return;
         }
-        if (token) {
-            if (carriers.clients.size >= 50 || !httpLimiter.consume(`carrier:${ip}`, 20, 0.2)) {
-                socket.write("HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n");
-                socket.destroy();
-                return;
-            }
-            carriers.handleUpgrade(req, socket, head, ws => void checkThroughApp(ws, token));
-            return;
-        }
-        if ((openByIp.get(ip) ?? 0) >= opts.maxConnectionsPerIp) {
+        const busy = token ? carriers.clients.size >= 50 || !httpLimiter.consume(`carrier:${ip}`, 20, 0.2)
+            : (openByIp.get(ip) ?? 0) >= opts.maxConnectionsPerIp;
+        if (busy) {
             socket.write("HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n");
             socket.destroy();
             return;
         }
         try {
-            wss.handleUpgrade(req, socket, head, ws => wss.emit("connection", ws, req));
+            if (token) carriers.handleUpgrade(req, socket, head, ws => void checkThroughApp(ws, token));
+            else wss.handleUpgrade(req, socket, head, ws => wss.emit("connection", ws, req));
         } catch {
             if (socket.writable) socket.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
             socket.destroy();
@@ -1684,6 +1678,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             sockets.clear();
             openByIp.clear();
             httpLimiter.clear();
+            carriers.close();
             return new Promise(resolve => {
                 wss.close(() => {
                     if (!server.listening) {

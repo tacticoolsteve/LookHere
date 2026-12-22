@@ -21,6 +21,9 @@ static class Driver
             var s = manager.Snapshot;
             string line = JsonSerializer.Serialize(new
             {
+                relay = s.RelayStatus,
+                lobby = s.LobbyText,
+                hint = s.LobbyHint,
                 inCall = s.InLobby,
                 live = s.OtherStreams.Select(o => o.UserId),
                 sharing = s.HostConnected && s.HostStatus == "connected",

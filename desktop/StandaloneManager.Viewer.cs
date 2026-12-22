@@ -80,6 +80,7 @@ internal sealed partial class StandaloneManager
         _lobbyStreamsSig = "";
         _lobbyError = null;
         _lobbyErrorShown = null;
+        _discordSilent = false;
         _userId = null;
         _userName = null;
         _userAvatar = null;
@@ -237,7 +238,8 @@ internal sealed partial class StandaloneManager
             return;
         }
         bool recovering = _lobbyError != null;
-        _relayOffline = false;
+        if (recovering) Install.Log("Voice channel check works again.");
+        _relayOffline = _discordSilent = false;
         _lobbyError = null;
         _lobbyErrorShown = null;
         bool dirty = recovering || _botReady != result.BotReady || _userId != result.UserId || _userName != result.UserName || _userAvatar != result.AvatarUrl;
@@ -319,8 +321,12 @@ internal sealed partial class StandaloneManager
         _lobbyPolling = false;
         if (!_signedIn) return;
         var now = DateTime.UtcNow;
-        _relayOffline = ex.Status == 0 || ex.Status >= 500;
-        _lobbyError = ex.Status == 0 || ex.Status >= 500 ? "Reconnecting to the LookHere relay…" : ex.Message;
+        // The relay did answer. It only cannot find out from Discord who this is.
+        _discordSilent = ex.Code == "discord_unavailable";
+        _relayOffline = !_discordSilent && (ex.Status == 0 || ex.Status >= 500);
+        string error = _relayOffline ? "Reconnecting to the LookHere relay…" : ex.Message;
+        if (_lobbyError != error) Install.Log("Voice channel check failed: " + ex.Status + " " + ex.Code);
+        _lobbyError = error;
         _nextLobbyAt = now.AddMilliseconds(ex.Code == "rate_limited" ? 6000 : 2500);
         if (_lobbyErrorShown != _lobbyError || _lobby == null) { _lobbyErrorShown = _lobbyError; Publish(); }
     }

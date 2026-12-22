@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.9
+
+- Fixed LookHere staying on Reconnecting, sometimes for more than half an hour, while Retry only showed Relay online for a moment. Discord refuses to answer the relay at times, because the relay's hosting provider shares its internet addresses with other customers. The relay then could not find out who you are and who is in your voice channel. It now asks Discord through LookHere on your own PC when that happens. The relay encrypts the request itself and verifies that Discord answers it, so nobody on the way can read or change it.
+- If Discord does not answer there either, LookHere now says so. It used to blame the relay.
+
 ## 0.6.8
 
 - Fixed calls in which only one of you could point. When the relay restarted or ended your stream, LookHere kept asking for the old one. Friends could not point at your screen again until you restarted LookHere, while you could still point at theirs. LookHere now starts a new stream by itself.

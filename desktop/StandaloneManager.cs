@@ -238,6 +238,7 @@ internal sealed partial class StandaloneManager : IDisposable
     private string? _lobbyError;
     private string? _lobbyErrorShown;
     private bool _relayOffline;
+    private bool _discordSilent;
     private bool _lobbyPolling, _lobbyMissing;
     private string? _hostGrant, _viewerGrant;
     private DateTime _nextLobbyAt = DateTime.MinValue;
@@ -919,7 +920,7 @@ internal sealed partial class StandaloneManager : IDisposable
         }
         else if (lobby == null && _lobbyError != null)
         {
-            lobbyText = "Connecting to the relay…";
+            lobbyText = _discordSilent ? "Waiting for Discord…" : "Connecting to the relay…";
             lobbyHint = _lobbyError;
         }
         else if (!_botReady && lobby == null)

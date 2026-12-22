@@ -67,6 +67,9 @@ internal static class RelayApi
         }
     }
 
+    /// <summary>Discord did not say who this is, neither to the relay nor through this PC.</summary>
+    public static RelayException DiscordSilent() => Failure(503, new JsonObject { ["error"] = "discord_unavailable" });
+
     private static RelayException Failure(int status, JsonNode? json)
     {
         string code = json?["error"]?.ToString() ?? "http_" + status;
@@ -82,6 +85,7 @@ internal static class RelayApi
             "rate_limited" => "The relay is busy. Trying again shortly.",
             "server_busy" => "The relay is full. Trying again shortly.",
             "invalid_response" => "The relay sent an unexpected answer. Update LookHere.",
+            "discord_unavailable" => "Discord is not confirming your sign-in right now. LookHere keeps trying. Lobby codes work meanwhile.",
             _ => status == 0 ? code : "The relay returned an error (" + status + ")."
         };
         return new RelayException(status, code, message);
@@ -157,6 +161,13 @@ internal static class RelayApi
     public static async Task<LobbyResult> Lobby(string accessToken, CancellationToken ct)
     {
         var (status, json) = await Request(HttpMethod.Post, "/api/discord/lobby", new JsonObject(), accessToken, ct);
+        bool carry = json?["carry"]?.GetValue<bool>() == true;
+        if (status == 503 && carry)
+        {
+            await DiscordCarrier.CarryAsync(accessToken, ct);
+            (status, json) = await Request(HttpMethod.Post, "/api/discord/lobby", new JsonObject(), accessToken, ct);
+        }
+        else if (carry) DiscordCarrier.CarrySoon(accessToken, ct);
         if (status == 401)
         {
             string error = json?["error"]?.ToString() ?? "unauthorized";

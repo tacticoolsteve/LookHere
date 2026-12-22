@@ -62,7 +62,7 @@ For watching, select the monitor displaying Discord. **Discord Focus** can follo
 
 ## Privacy and Compatibility
 
-LookHere uses Discord OAuth2 and the official bot APIs for automatic voice-channel matching. The desktop app reads the video layout locally through Windows UI Automation. Discord continues to handle the call and video stream. LookHere relays pointer coordinates and session metadata.
+LookHere uses Discord OAuth2 and the official bot APIs for automatic voice-channel matching. The desktop app reads the video layout locally through Windows UI Automation. Discord continues to handle the call and video stream. LookHere relays pointer coordinates and session metadata. The relay asks Discord who you are. If Discord does not answer the relay, LookHere connects it to Discord through your PC for that one question.
 
 The desktop overlay is click-through and requires LookHere to stay running. Exclusive fullscreen games, protected content and some capture tools can affect overlay visibility. Use lobby codes for private calls, which the bot cannot inspect.
 
@@ -73,7 +73,7 @@ If upgrading from a managed Vencord integration, quit Discord and select **Disco
 Use Windows x64, Git, Node.js 24+, the .NET 10 SDK and Inno Setup 6.
 
 ```powershell
-git clone --branch v0.6.8 https://github.com/tacticoolsteve/LookHere.git
+git clone --branch v0.6.9 https://github.com/tacticoolsteve/LookHere.git
 Set-Location LookHere
 npm ci
 npm --prefix server ci
@@ -87,4 +87,4 @@ Build artifacts and checksums are written to `release/assets`.
 
 The official relay is hosted at [lookhere-relay.onrender.com](https://lookhere-relay.onrender.com/health). To self-host automatic matching, configure `DISCORD_CLIENT_ID` and `DISCORD_BOT_TOKEN` on the relay, register `http://127.0.0.1:47800/callback` as the Discord application redirect URI, and invite the bot to the server with access to its voice channels.
 
-[Changelog](https://github.com/tacticoolsteve/LookHere/blob/v0.6.8/CHANGELOG.md) · [License](LICENSE)
+[Changelog](https://github.com/tacticoolsteve/LookHere/blob/v0.6.9/CHANGELOG.md) · [License](LICENSE)

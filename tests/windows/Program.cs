@@ -62,7 +62,7 @@ static class Test
         var release = Release.Parse(File.ReadAllBytes("release/assets/manifest.json"));
         var appBytes = File.ReadAllBytes("release/bundle/LookHere.exe");
         Updates.Verify(appBytes, release.Components["launcher"].Sha256);
-        Assert(Updates.Names.Count == 1 && release.Version == "0.6.8"
+        Assert(Updates.Names.Count == 1 && release.Version == "0.6.9"
             && Directory.GetFiles("release/bundle").Length == 1, "one app, no plugin or separate overlay");
         appBytes[0] ^= 1;
         try { Updates.Verify(appBytes, release.Components["launcher"].Sha256); throw new Exception("Bad hash accepted"); }
@@ -264,10 +264,10 @@ static class Test
             && Standalone.InstructionText(null, false) == "Hold Left Shift To Point · Middle Click To Ping", "drawing instruction text reflects the hotkey and setting");
         Assert(UpdateCard.For(false, false, null) == new UpdateCardContent("Check For Updates", null, true, false)
             && UpdateCard.For(true, false, null) == new UpdateCardContent("Checking For Updates...", null, false, false)
-            && UpdateCard.For(true, true, "0.6.8") == new UpdateCardContent("Checking For Updates...", null, false, false)
-            && UpdateCard.For(false, true, "0.6.8") == new UpdateCardContent("Update Now", "v0.6.8", false, true)
+            && UpdateCard.For(true, true, "0.6.9") == new UpdateCardContent("Checking For Updates...", null, false, false)
+            && UpdateCard.For(false, true, "0.6.9") == new UpdateCardContent("Update Now", "v0.6.9", false, true)
             && UpdateCard.For(false, true, null) == new UpdateCardContent("Check For Updates", null, true, false)
-            && UpdateCard.For(false, false, "0.6.8") == new UpdateCardContent("Check For Updates", null, true, false), "update card states");
+            && UpdateCard.For(false, false, "0.6.9") == new UpdateCardContent("Check For Updates", null, true, false), "update card states");
         var trails = new DrawingState();
         var trailColor = Color.FromArgb(0x25, 0xD9, 0xBE);
         trails.Add("a:1", "a", trailColor, 0.25, 0.5, 1000);

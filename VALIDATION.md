@@ -1,5 +1,14 @@
 # LookHere validation
 
+## 0.6.9 on Windows x64
+
+- On December 22, 2026 the public relay answered every lobby request with `discord_unavailable`, also after restarts. With the new log it showed why: Discord answered the sign-in check with HTTP 429 and asked the relay to wait 2,366 seconds. That was the first check of a freshly started relay. The same request from a home connection got an answer at once. Render states that its outgoing addresses are shared by other services in the region.
+- During that block, the updated relay still got no answer by itself. Through the app's own code on a home PC, Discord answered the check within 0.8 seconds, three times out of three. The sign-in was made up, so a rejection was the correct answer.
+- `npm test`: 47 relay tests pass on Node 22, 24 and 26. New tests use a stand-in for Discord with its own certificate. They cover a blocked relay, rejected sign-ins, an app that answers in Discord's place, the renewal of an old check, misuse of the new connection, and the wait that Discord asks for.
+- `npm run test:standalone`: passes. `scripts/test-recovery.mjs` has two new scenarios, 16 in total. In the first, Discord blocks the relay from the start, and two people share and point as usual, also after a relay restart. In the second, Discord confirms nobody for a while. LookHere says so, and both return without a click.
+- `npm run test:windows` and `scripts/package.ps1 -TestSetup`: pass.
+- Not verified: a real Discord call between two PCs, and video detection in a live Discord window.
+
 ## 0.6.8 on Windows x64
 
 - Render's network answers WebSocket pings itself, does not pass on the relay's close codes, and reports a lost connection only after 20 seconds. When an app says goodbye, the relay notices that when it next sends something. This was measured on the public relay on December 22, 2026. It explains why one direction stayed dead: LookHere waited for a close code that never arrived. The same endless retry was then seen in the logs of a running 0.6.7 app. App and relay now use ordinary messages for both purposes.

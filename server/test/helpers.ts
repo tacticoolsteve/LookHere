@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { createServer as createHttpsServer } from "node:https";
+import { connect } from "node:net";
 import type { TestContext } from "node:test";
 import { WebSocket, WebSocketServer, type ClientOptions } from "ws";
 
@@ -79,6 +81,73 @@ export async function startGateway(guild: () => { id: string; }): Promise<Gatewa
         });
     });
     return gateway;
+}
+
+/** A fresh certificate for one name, so that no private key has to be kept with the tests. */
+function certificate(name: string): { key: string; cert: string; } {
+    const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    const der = (tag: number, ...parts: Buffer[]): Buffer => {
+        const { length } = Buffer.concat(parts);
+        return Buffer.concat([Buffer.from(length < 128 ? [tag, length] : [tag, 0x82, length >> 8, length & 255]), ...parts]);
+    };
+    const hex = (text: string) => Buffer.from(text, "hex");
+    const day = (offset: number) => der(0x17, Buffer.from(new Date(Date.now() + offset * 86400000).toISOString().replace(/^20|[-:T]|\.\d+/g, "")));
+    const ecdsaWithSha256 = der(0x30, hex("06082a8648ce3d040302"));
+    const subject = der(0x30, der(0x31, der(0x30, hex("0603550403"), der(0x0c, Buffer.from(name)))));
+    const alternativeName = der(0x30, hex("0603551d11"), der(0x04, der(0x30, der(0x82, Buffer.from(name)))));
+    const content = der(0x30, der(0xa0, hex("020102")), hex("020101"), ecdsaWithSha256, subject, der(0x30, day(-1), day(1)), subject,
+        publicKey.export({ type: "spki", format: "der" }), der(0xa3, der(0x30, alternativeName)));
+    const whole = der(0x30, content, ecdsaWithSha256, der(0x03, hex("00"), sign("sha256", content, privateKey)));
+    return {
+        key: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+        cert: "-----BEGIN CERTIFICATE-----\n" + whole.toString("base64").replace(/.{64}/g, "$&\n") + "\n-----END CERTIFICATE-----\n"
+    };
+}
+
+export interface FakeDiscord {
+    port: number;
+    ca: string;
+    /** The sign-ins it was asked about. */
+    asked: string[];
+    close(): void;
+}
+
+/** A stand-in for discord.com that knows the people the test names. Its certificate counts only for relays that get `ca`. */
+export async function startDiscord(identify: (token: string) => { id: string; username: string; } | null, application = "12345678"): Promise<FakeDiscord> {
+    const { key, cert } = certificate("discord.com");
+    const asked: string[] = [];
+    const server = createHttpsServer({ key, cert }, (req, res) => {
+        const token = String(req.headers.authorization).slice("Bearer ".length);
+        asked.push(token);
+        const known = req.url === "/api/v10/oauth2/@me" && req.headers.host === "discord.com";
+        const user = known ? identify(token) : null;
+        res.writeHead(user ? 200 : known ? 401 : 404, { "content-type": "application/json" });
+        res.end(JSON.stringify(user ? { application: { id: application }, scopes: ["identify"], user,
+            expires: new Date(Date.now() + 86400000).toISOString() } : { message: "refused" }));
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    return { port: address.port, ca: cert, asked, close: () => { server.close(); server.closeAllConnections(); } };
+}
+
+/** What the app does for the relay: open a connection to Discord and pass bytes on until the relay says how the check went. */
+export function carrySignIn(relay: string, token: string, discordPort: number): Promise<{ result: string | null; passedOn: Buffer; }> {
+    return new Promise((resolve, reject) => {
+        const discord = connect(discordPort, "127.0.0.1");
+        const ws = new WebSocket(relay, { headers: { authorization: "Bearer " + token } });
+        const passedOn: Buffer[] = [];
+        let result: string | null = null;
+        discord.on("error", () => { });
+        discord.on("data", data => { if (ws.readyState === WebSocket.OPEN) ws.send(data); });
+        ws.on("message", (data: Buffer, binary) => {
+            if (!binary) { result = JSON.parse(data.toString()).result; return; }
+            passedOn.push(data);
+            discord.write(data);
+        });
+        ws.on("error", reject);
+        ws.on("close", () => { discord.destroy(); resolve({ result, passedOn: Buffer.concat(passedOn) }); });
+    });
 }
 
 interface Waiter {

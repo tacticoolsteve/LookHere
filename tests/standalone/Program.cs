@@ -2,6 +2,8 @@ using LookHere;
 
 // This project links the real launcher state machine to a loopback-only relay.
 if (args is ["--overlay"]) return LookHereOverlay.Program.Main();
+// Never the real Discord. Port 1 answers nobody.
+DiscordCarrier.Discord = ("127.0.0.1", int.Parse(Environment.GetEnvironmentVariable("TEST_DISCORD_PORT") ?? "1"));
 // scripts/test-recovery.mjs keeps the folder, so a restarted app finds its settings.
 var root = args is [_, "--drive", _] ? args[2] : Directory.CreateTempSubdirectory("LookHere-lobby-test-").FullName;
 Environment.SetEnvironmentVariable("LOCALAPPDATA", root);

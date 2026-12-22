@@ -10,7 +10,7 @@ internal sealed record DiscordToken(string AccessToken, string? RefreshToken, lo
 /// <summary>
 /// Optional Discord OAuth2 sign-in with Authorization Code + PKCE (public client, no client secret).
 /// The browser returns to a loopback listener on this PC only. Tokens are stored with Windows DPAPI
-/// for the current user and are only sent to the official relay's HTTPS lobby endpoint.
+/// for the current user. Only the access token leaves this PC, encrypted, for the official relay's sign-in check.
 /// </summary>
 internal sealed class DiscordAuth
 {
@@ -198,7 +198,7 @@ internal sealed class DiscordAuth
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or JsonException or InvalidDataException)
         {
             // Only a clear refusal from Discord ends the sign-in.
-            throw new RelayException(503, "discord_unavailable");
+            throw RelayApi.DiscordSilent();
         }
         catch (Exception)
         {

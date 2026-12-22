@@ -5,10 +5,10 @@
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <Version>0.6.8</Version>
+    <Version>0.6.9</Version>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../desktop/Install.cs;../../desktop/Updates.cs;../../desktop/Relay.cs;../../desktop/StandaloneCore.cs;../../desktop/Windows.cs;../../desktop/RelayApi.cs;../../desktop/DiscordAuth.cs;../../desktop/StandaloneManager.cs;../../desktop/StandaloneManager.Host.cs;../../desktop/StandaloneManager.Viewer.cs;../../desktop/StandaloneManager.Overlay.cs;../../overlay/LookHereOverlay/*.cs" Exclude="../../overlay/LookHereOverlay/Program.cs"/>
+    <Compile Include="../../desktop/Install.cs;../../desktop/Updates.cs;../../desktop/Relay.cs;../../desktop/StandaloneCore.cs;../../desktop/Windows.cs;../../desktop/RelayApi.cs;../../desktop/DiscordAuth.cs;../../desktop/DiscordCarrier.cs;../../desktop/StandaloneManager.cs;../../desktop/StandaloneManager.Host.cs;../../desktop/StandaloneManager.Viewer.cs;../../desktop/StandaloneManager.Overlay.cs;../../overlay/LookHereOverlay/*.cs" Exclude="../../overlay/LookHereOverlay/Program.cs"/>
     <EmbeddedResource Include="../../plugin/production.json" LogicalName="production.json" />
   </ItemGroup>
 </Project>
