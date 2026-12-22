@@ -2,7 +2,7 @@
 
 ## 0.6.8 on Windows x64
 
-- `npm test`: 36 relay tests pass. New tests cover streams held while the Discord bot reconnects, a verified owner replacing a dead session, a reused invite code, viewers kept after a burst of messages, and sign-in checks during a Discord outage.
+- `npm test`: 37 relay tests pass on Node 22, 24 and 26. New tests cover streams held while the Discord bot reconnects, a verified owner replacing a dead session, a reused invite code, viewers kept after a burst of messages, sign-in checks during a Discord outage, and a stopping relay that apps still hold spare connections to.
 - `npm run test:standalone`: passes. The new `scripts/test-recovery.mjs` runs two people with the real app logic, overlay, relay and bot client against stand-ins for Discord. In 11 scenarios both keep sharing and pointing without a click: a missed, moved or hidden video, a bot reconnect, an empty relay answer, a relay restart, a restarted stream, 25 seconds without internet, a crashed app and a reopened app. Stop Sharing stays in effect and leaving the call still disconnects.
 - 0.6.7 failed nine of the ten scenarios that existed when it was measured. The failures included the one-sided state people reported: a friend could still point while your own choice to watch was gone.
 - With the previous relay, the 0.6.8 app passes nine scenarios adapted to it, so app and relay can be updated in either order.

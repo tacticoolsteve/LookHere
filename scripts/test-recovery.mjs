@@ -153,7 +153,7 @@ async function undisturbed(world, action) {
     }
 }
 
-describe("recovering without a click", { concurrency: Math.max(3, availableParallelism() >> 1) }, () => {
+describe("recovering without a click", { concurrency: Math.max(3, availableParallelism() >> 1), timeout: 240000 }, () => {
     test("a missed or moved video interrupts nobody", async t => {
         const world = await call(t);
         await undisturbed(world, async () => {

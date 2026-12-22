@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { connect } from "node:net";
 import test, { describe, type TestContext } from "node:test";
 import type { ClientOptions } from "ws";
 
@@ -236,6 +237,21 @@ async function expectNoClose(...clients: Client[]): Promise<void> {
     await sleep(120);
     expectOpen(...clients);
 }
+
+test("a spare connection does not keep a stopped relay alive", async t => {
+    const { relay, port } = await startRelay(t);
+    // Apps and proxies open connections ahead of their next request. Node does not count those as idle.
+    const accepted = new Promise(resolve => relay.server.once("connection", resolve));
+    const spare = connect(port, "127.0.0.1").on("error", () => { });
+    await accepted;
+    const app = setInterval(() => spare.write("GET /health HTTP/1.1\r\nHost: relay\r\n\r\n"), 200);
+    try {
+        assert.equal(await Promise.race([relay.close().then(() => "closed"), sleep(4000).then(() => "still open")]), "closed");
+    } finally {
+        clearInterval(app);
+        spare.destroy();
+    }
+});
 
 describe("sign-in checks", () => {
     test("a running stream does not depend on the next sign-in check", async t => {

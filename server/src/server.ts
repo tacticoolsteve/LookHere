@@ -1623,6 +1623,9 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
                         return;
                     }
                     server.close(() => resolve());
+                    // Requests get a moment to finish. A connection that stays open would otherwise hold up the
+                    // shutdown for minutes, while its app keeps asking a relay that is gone.
+                    setTimeout(() => server.closeAllConnections(), 1000).unref();
                 });
             });
         },
