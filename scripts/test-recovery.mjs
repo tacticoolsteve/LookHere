@@ -49,20 +49,23 @@ function frames(receive) {
 /**
  * Render sits between the apps and the relay. Measured on 2026-12-22, it passes messages on, but it answers pings
  * itself, does not pass close codes on, and tells the other side about a lost connection only 20 seconds later.
+ * It also answers an app's goodbye itself. The relay notices that when it next sends something.
  */
 function throughRender(line, app, relay, request) {
     let goodbye = false, answer = Buffer.alloc(0), open = false;
-    const tell = other => { if (goodbye) other.destroy(); else setTimeout(() => other.destroy(), 20000).unref(); };
+    const tellLater = other => { setTimeout(() => other.destroy(), 20000).unref(); };
     const fromApp = frames((kind, frame, content) => {
         if (kind === PING) app.write(Buffer.concat([Buffer.from([0x80 | PONG, content().length]), content()]));
-        else if (kind !== PONG) {
-            goodbye ||= kind === CLOSE;
-            relay.write(frame);
+        else if (kind === CLOSE) {
+            goodbye = true;
+            app.end(Buffer.concat([Buffer.from([0x80 | CLOSE, content().length]), content()]));
         }
+        else if (kind !== PONG) relay.write(frame);
     });
     const fromRelay = frames((kind, frame, content) => {
         if (kind === PING) relay.write(Buffer.concat([Buffer.from([0x80 | PONG, 0x80 | content().length, 0, 0, 0, 0]), content()]));
-        else if (kind === CLOSE && !goodbye) tell(app);
+        else if (kind === CLOSE) tellLater(app);
+        else if (goodbye) relay.destroy();
         else if (kind !== PONG && !(line.unexplained && frame.includes('"t":"closed"'))) app.write(frame);
     });
     app.on("data", fromApp);
@@ -75,8 +78,8 @@ function throughRender(line, app, relay, request) {
         app.write(answer.subarray(0, end));
         fromRelay(answer.subarray(end));
     });
-    app.on("close", () => { if (!line.frozen) tell(relay); });
-    relay.on("close", () => tell(app));
+    app.on("close", () => { if (!line.frozen && !goodbye) tellLater(relay); });
+    relay.on("close", () => tellLater(app));
     relay.write(request);
 }
 
@@ -378,10 +381,10 @@ describe("recovering without a click", { concurrency: Math.max(3, availableParal
         assert.ok(Date.now() - watching.at < 60000, "the saved choice counts as recent again");
     });
 
-    test("a friend who stops watching leaves the list at once", async t => {
+    test("a friend who stops watching leaves the list by the relay's next check", async t => {
         const { a, b } = await call(t);
         b.does("stop-watching");
-        await a.until(s => s.guests.length === 0, "is no longer pointed at", 5000);
+        await a.until(s => s.guests.length === 0, "is no longer pointed at", 16000);
         assert.ok(a.connected && b.state.sharing, "the other direction is not affected");
     });
 

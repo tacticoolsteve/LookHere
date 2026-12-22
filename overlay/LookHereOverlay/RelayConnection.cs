@@ -9,15 +9,15 @@ namespace LookHereOverlay;
 /// </summary>
 public static class RelayConnection
 {
-    /// <summary>The relay sends this every 30 seconds to apps that signed in with "alive". They send it back.</summary>
+    /// <summary>The relay sends this every 15 seconds to apps that signed in with "alive". They send it back.</summary>
     public const string Alive = "{\"t\":\"alive\"}";
 
     /// <summary>Once the relay has started to send those, this much silence means that it is gone.</summary>
     public static readonly TimeSpan Silence = TimeSpan.FromSeconds(75);
 
     /// <summary>
-    /// Says goodbye before a connection is dropped. Render passes that on at once, but it reports a connection that
-    /// just stops only after 20 seconds. Friends would see you in their list until then.
+    /// Says goodbye before a connection is dropped, so that friends do not keep seeing you in their list. Behind Render,
+    /// the relay notices that when it next sends something, after 15 seconds at most. Otherwise it takes 20 seconds.
     /// </summary>
     public static void Leave(WebSocket? socket)
     {

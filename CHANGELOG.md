@@ -8,7 +8,7 @@
 - Moving, resizing or hiding the Discord video, changing options and switching streams no longer restart the overlay, so pointers in the other direction keep working. A briefly undetected video no longer interrupts pointing.
 - Invite codes survive interruptions, for you and for friends who already entered one.
 - After a crash or a lost connection, LookHere takes your stream back within seconds. The old connection could block it for more than a minute, or for as long as Render kept it open.
-- A friend who stops watching disappears from your list at once instead of after 20 seconds.
+- A friend who stops watching disappears from your list within 15 seconds, often sooner. It used to take 20.
 - Stop Sharing stays in effect after a connection loss.
 - Finding the Discord video takes much less work for Discord.
 - Automatic updates wait until you finish sharing and watching.
