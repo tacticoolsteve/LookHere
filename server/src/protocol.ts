@@ -166,3 +166,5 @@ export type CloseCode =
     | 4008; // auth timeout
 
 export const WS_PATH = "/ws";
+/** Here an app provides a connection to Discord for the check of its own sign-in. */
+export const CARRIER_PATH = "/discord";

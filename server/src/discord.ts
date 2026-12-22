@@ -1,4 +1,7 @@
 import { createHash } from "node:crypto";
+import { request as httpRequest } from "node:http";
+import type { Duplex } from "node:stream";
+import { connect as connectTls } from "node:tls";
 import { WebSocket } from "ws";
 
 /**
@@ -52,6 +55,10 @@ export interface DiscordDirectory {
     readonly clientId: string | null;
     botReady(): boolean;
     verifyUser(token: string): Promise<DiscordUser | null>;
+    /** The same check over a connection to Discord that the person's own app provides. */
+    verifyThrough?(token: string, carrier: Duplex): Promise<DiscordUser | null>;
+    /** True while Discord does not answer this server and the last check of this sign-in is getting old. */
+    needsCarrier?(token: string): boolean;
     lobbyFor(userId: string): LobbyInfo | null;
     nicknameFor?(guildId: string, userId: string): string | undefined;
     /** False while Discord has not re-sent a server's voice states, so a missing member proves nothing. */
@@ -510,13 +517,58 @@ export async function verifyDiscordToken(
         return { id: body.id, username: username.slice(0, 64), handle: typeof body.username === "string" ? body.username : undefined, expires: Date.parse(auth.expires), ...(typeof body.avatar === "string" && /^(a_)?[a-f0-9]{32}$/.test(body.avatar) ? { avatar: body.avatar } : {}) };
     } catch (error) {
         if (error instanceof DiscordUnavailable) throw error;
-        const cause = (error as { cause?: { code?: string; }; name?: string; }) ?? {};
-        throw new DiscordUnavailable(cause.cause?.code ?? cause.name ?? "no answer");
+        const { code, cause, name } = error as { code?: string; cause?: { code?: string; }; name?: string; };
+        throw new DiscordUnavailable(cause?.code ?? code ?? name ?? "no answer");
     }
+}
+
+/**
+ * Like fetch, over a connection to Discord that somebody else provides. Encryption starts here and ends at Discord,
+ * and nothing is sent before Discord's certificate was verified. Whoever carries the bytes can neither read nor
+ * change them.
+ */
+export function fetchThrough(carrier: Duplex, ca?: string): typeof fetch {
+    return (input, init) => new Promise<Response>((resolve, reject) => {
+        const url = new URL(String(input));
+        const socket = connectTls({ socket: carrier, servername: url.hostname, ca, ALPNProtocols: ["http/1.1"] });
+        const fail = (error: Error) => {
+            reject(error);
+            socket.destroy();
+        };
+        socket.on("error", fail);
+        socket.on("close", () => reject(new Error("closed")));
+        init?.signal?.addEventListener("abort", () => fail(new Error("timeout")));
+        socket.once("secureConnect", () => {
+            if (!socket.authorized) return fail(new Error("untrusted"));
+            const request = httpRequest({
+                createConnection: () => socket, host: url.hostname, path: url.pathname,
+                headers: { ...init?.headers as Record<string, string>, Host: url.host, Accept: "application/json", Connection: "close" }
+            }, response => {
+                const parts: Buffer[] = [];
+                let size = 0;
+                response.on("data", (part: Buffer) => {
+                    size += part.length;
+                    if (size > 65536) fail(new Error("too large"));
+                    else parts.push(part);
+                });
+                response.on("error", fail);
+                response.on("end", () => {
+                    try {
+                        resolve(new Response(size ? Buffer.concat(parts) : null, { status: response.statusCode,
+                            headers: { "retry-after": response.headers["retry-after"] ?? "" } }));
+                    } catch (error) { reject(error); }
+                });
+            });
+            request.on("error", fail);
+            request.end();
+        });
+    });
 }
 
 /** How long a successful sign-in check stands in while Discord cannot answer. */
 const TRUST_MS = 10 * 60 * 1000;
+/** From this age on, the person's app is asked to carry a new check, so that the old one never runs out. */
+const CARRY_AGE_MS = 4 * 60 * 1000;
 const VERIFY_PATIENCE_MS = 2000;
 
 export interface DiscordIntegrationOptions {
@@ -527,6 +579,8 @@ export interface DiscordIntegrationOptions {
     verify?: (token: string) => Promise<DiscordUser | null>;
     /** Test hook: replaces the real gateway address. */
     gatewayUrl?: string;
+    /** Test hook: the certificate of a simulated Discord. */
+    ca?: string;
 }
 
 /** Wires the bot (server-side token) and OAuth user verification into one directory. */
@@ -537,12 +591,13 @@ export function createDiscordIntegration(options: DiscordIntegrationOptions = {}
     let changed: (() => void) | undefined;
     const bot = configured ? new DiscordBot({ token: botToken, gatewayUrl: options.gatewayUrl, log: options.log, changed: () => changed?.() }) : null;
     const verify = options.verify ?? ((token: string) => verifyDiscordToken(token, clientId));
-    const cache = new Map<string, { user: DiscordUser; recheckAt: number; trustedUntil: number; }>();
+    const cache = new Map<string, { user: DiscordUser; checkedAt: number; recheckAt: number; trustedUntil: number; }>();
     const checks = new Map<string, Promise<DiscordUser | null>>();
     /** Discord asked to be left alone until then. Asking anyway only makes a block last longer. */
     let pausedUntil = 0;
     let trouble = "";
     let troubleLoggedAt = 0;
+    let carrierLoggedAt = 0;
 
     function noteFailure(error: unknown): void {
         const now = Date.now();
@@ -554,6 +609,18 @@ export function createDiscordIntegration(options: DiscordIntegrationOptions = {}
         options.log?.("Discord cannot confirm sign-ins right now: " + reason);
     }
 
+    // The cache key is a hash; the raw token is never stored.
+    const keyOf = (token: string) => createHash("sha256").update(token).digest("base64url");
+
+    function remember(key: string, user: DiscordUser | null): void {
+        cache.delete(key);
+        if (!user) return;
+        const now = Date.now();
+        const limit = user.expires ?? Infinity;
+        if (cache.size >= 200) cache.delete(cache.keys().next().value!);
+        cache.set(key, { user, checkedAt: now, recheckAt: Math.min(now + 60000, limit), trustedUntil: Math.min(now + TRUST_MS, limit) });
+    }
+
     function check(key: string, token: string): Promise<DiscordUser | null> {
         const running = checks.get(key);
         if (running) return running;
@@ -561,13 +628,7 @@ export function createDiscordIntegration(options: DiscordIntegrationOptions = {}
         const started = verify(token).then(user => {
             if (trouble) options.log?.("Discord confirms sign-ins again");
             trouble = "";
-            cache.delete(key);
-            if (user) {
-                const now = Date.now();
-                const limit = user.expires ?? Infinity;
-                if (cache.size >= 200) cache.delete(cache.keys().next().value!);
-                cache.set(key, { user, recheckAt: Math.min(now + 60000, limit), trustedUntil: Math.min(now + TRUST_MS, limit) });
-            }
+            remember(key, user);
             return user;
         }).catch(error => {
             noteFailure(error);
@@ -579,9 +640,32 @@ export function createDiscordIntegration(options: DiscordIntegrationOptions = {}
         return started;
     }
 
+    async function verifyThrough(token: string, carrier: Duplex): Promise<DiscordUser | null> {
+        try {
+            const user = await verifyDiscordToken(token, clientId, fetchThrough(carrier, options.ca));
+            remember(keyOf(token), user);
+            return user;
+        } catch (error) {
+            // Says something about that person's connection, not about this server.
+            const now = Date.now();
+            if (now - carrierLoggedAt > 60000) {
+                carrierLoggedAt = now;
+                options.log?.("a sign-in check through a person's own connection failed: "
+                    + (error instanceof DiscordUnavailable ? error.reason : "no answer"));
+            }
+            throw error;
+        }
+    }
+
+    function needsCarrier(token: string): boolean {
+        if (!trouble) return false;
+        const known = cache.get(keyOf(token));
+        return !known || Date.now() - known.checkedAt > CARRY_AGE_MS;
+    }
+
     async function verifyUser(token: string): Promise<DiscordUser | null> {
-        // Avoid asking Discord on every 5-second lobby poll. The cache key is a hash; the raw token is never stored.
-        const key = createHash("sha256").update(token).digest("base64url");
+        // Avoid asking Discord on every 5-second lobby poll.
+        const key = keyOf(token);
         const now = Date.now();
         const hit = cache.get(key);
         if (hit && hit.recheckAt > now) return hit.user;
@@ -605,6 +689,8 @@ export function createDiscordIntegration(options: DiscordIntegrationOptions = {}
         clientId: configured ? clientId : null,
         botReady: () => bot?.isReady === true,
         verifyUser,
+        verifyThrough,
+        needsCarrier,
         // Never serve cached voice states while the gateway is down.
         nicknameFor: (guildId, userId) => bot?.directory.nicknameFor(guildId, userId),
         lobbyFor: (userId: string) => (configured && bot && bot.isReady ? bot.directory.lobbyFor(userId) : null),

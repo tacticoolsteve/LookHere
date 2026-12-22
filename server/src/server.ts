@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import type { Duplex } from "node:stream";
+import { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 
 import type { DiscordDirectory } from "./discord.js";
@@ -18,6 +18,7 @@ import {
     sanitizeName,
     SERVICE_VERSION,
     WS_PATH,
+    CARRIER_PATH,
     type AccessMode,
     type SessionConfig
 } from "./protocol.js";
@@ -236,6 +237,9 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         perMessageDeflate: false,
         maxPayload: LIMITS.wsPayloadBytes
     });
+
+    /** Connections to Discord that apps provide. Each carries one sign-in check. */
+    const carriers = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 65536 });
 
     const hostIpOf = (req: IncomingMessage): string => {
         if (opts.trustProxy) {
@@ -1402,8 +1406,42 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
     server.keepAliveTimeout = 120000;
     server.headersTimeout = 125000;
 
+    function bearerOf(req: IncomingMessage): string | null {
+        const header = req.headers.authorization;
+        const raw = Array.isArray(header) ? header[0] : header;
+        return (typeof raw === "string" ? /^Bearer ([^\s]{20,256})$/.exec(raw.trim())?.[1] : null) ?? null;
+    }
+
+    /** Checks a sign-in over a connection to Discord that this person's app has opened, and tells the app the result. */
+    async function checkThroughApp(ws: WebSocket, token: string): Promise<void> {
+        let size = 0;
+        const carrier = new Duplex({
+            read() { },
+            write(part, _encoding, done) { ws.send(part, { binary: true }, error => done(error ?? null)); }
+        });
+        carrier.on("error", () => { });
+        ws.on("error", () => ws.terminate());
+        ws.on("close", () => carrier.destroy());
+        ws.on("message", (data: Buffer, binary) => {
+            size += data.length;
+            if (!binary || size > 262144) ws.terminate();
+            else if (!carrier.destroyed) carrier.push(data);
+        });
+        const limit = setTimeout(() => ws.terminate(), 10000);
+        limit.unref();
+        let result: string;
+        try {
+            result = await opts.discord!.verifyThrough!(token, carrier) ? "ok" : "invalid_token";
+        } catch {
+            result = "discord_unavailable";
+        }
+        if (ws.readyState !== WebSocket.OPEN) return;
+        ws.send(JSON.stringify({ t: "checked", result }));
+        ws.close(1000);
+    }
+
     // Discord OAuth access tokens arrive only in the Authorization header over HTTPS. They are
-    // checked against /users/@me with a short cache and are never stored, echoed or logged.
+    // checked against /oauth2/@me with a short cache and are never stored, echoed or logged.
     async function handleDiscordLobby(req: IncomingMessage, res: ServerResponse): Promise<void> {
         const discord = opts.discord;
         if (!discord?.configured) {
@@ -1416,19 +1454,17 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             respond(res, 429, { error: "rate_limited" });
             return;
         }
-        const header = req.headers.authorization;
-        const raw = Array.isArray(header) ? header[0] : header;
-        const match = typeof raw === "string" ? /^Bearer ([^\s]{20,256})$/.exec(raw.trim()) : null;
+        const token = bearerOf(req);
         req.resume();
-        if (!match) {
+        if (!token) {
             respond(res, 401, { error: "unauthorized" });
             return;
         }
         let user: { id: string; username: string; handle?: string; avatar?: string; } | null = null;
         try {
-            user = await discord.verifyUser(match[1]!);
+            user = await discord.verifyUser(token);
         } catch {
-            respond(res, 503, { error: "discord_unavailable" });
+            respond(res, 503, { error: "discord_unavailable", carry: discord.verifyThrough !== undefined });
             return;
         }
         if (!user) {
@@ -1468,6 +1504,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             hostGrant, viewerGrant,
             configured: true,
             botReady,
+            carry: discord.needsCarrier?.(token) || undefined,
             user: { id: user.id, username: user.username, avatarUrl: avatarUrl(user) },
             lobby
         });
@@ -1559,12 +1596,22 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             socket.destroy();
             return;
         }
-        if (url.pathname !== WS_PATH) {
+        const ip = hostIpOf(req);
+        const token = url.pathname === CARRIER_PATH && opts.discord?.verifyThrough ? bearerOf(req) : null;
+        if (url.pathname !== WS_PATH && !token) {
             socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
             socket.destroy();
             return;
         }
-        const ip = hostIpOf(req);
+        if (token) {
+            if (carriers.clients.size >= 50 || !httpLimiter.consume(`carrier:${ip}`, 20, 0.2)) {
+                socket.write("HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n");
+                socket.destroy();
+                return;
+            }
+            carriers.handleUpgrade(req, socket, head, ws => void checkThroughApp(ws, token));
+            return;
+        }
         if ((openByIp.get(ip) ?? 0) >= opts.maxConnectionsPerIp) {
             socket.write("HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n");
             socket.destroy();
@@ -1633,7 +1680,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             profiles.clear();
             try { void opts.discord?.close(); } catch { /* ignore */ }
             for (const session of [...sessions.values()]) endSession(session, "server_shutdown");
-            for (const ws of sockets.keys()) ws.terminate();
+            for (const ws of [...sockets.keys(), ...carriers.clients]) ws.terminate();
             sockets.clear();
             openByIp.clear();
             httpLimiter.clear();
