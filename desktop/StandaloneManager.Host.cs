@@ -9,28 +9,30 @@ internal sealed partial class StandaloneManager
     {
         _autoHostError = null;
         _autoHostErrorFor = "";
-        var host = new HostSession { Mode = mode, DiscoveryKey = discoveryKey, OwnerId = ownerId, InviteOnly = _inviteOnly };
+        // Supervise creates the session as soon as it can.
+        var host = new HostSession { Mode = mode, DiscoveryKey = discoveryKey, OwnerId = ownerId, InviteOnly = _inviteOnly, State = "starting", NeedsCreate = true };
+        if (_keptInvite.Key == discoveryKey && DateTime.UtcNow < _keptInvite.Until) host.JoinCode = _keptInvite.Code;
         _host = host;
-        int gen = ++_hostGen;
-        BeginHostCreate(gen, host);
+        _hostGen++;
         Publish();
     }
 
     private void BeginHostCreate(int gen, HostSession host)
     {
         host.NeedsCreate = false;
-        host.Error = null;
         if (host.State != "reconnecting") host.State = "starting";
         Publish();
         string key = host.DiscoveryKey;
         string? grant = host.Mode == "auto" ? _hostGrant : null;
+        if (host.Mode == "auto") _hostGrant = null;
         string access = host.InviteOnly ? "code" : "open";
+        string joinCode = host.JoinCode;
         var ct = _lifetime.Token;
         _ = Task.Run(async () =>
         {
             try
             {
-                var created = await RelayApi.CreateSession(key, true, access, ct, grant).ConfigureAwait(false);
+                var created = await RelayApi.CreateSession(key, true, access, ct, grant, joinCode).ConfigureAwait(false);
                 Post(() => OnHostCreated(gen, host, created));
             }
             catch (OperationCanceledException) { }
@@ -47,6 +49,7 @@ internal sealed partial class StandaloneManager
             return;
         }
         host.SessionId = created.SessionId;
+        host.Layer = ++_layerSeq;
         host.HostToken = created.HostToken;
         host.OverlayToken = created.OverlayToken;
         host.JoinCode = created.JoinCode;
@@ -74,8 +77,9 @@ internal sealed partial class StandaloneManager
             Publish();
             return;
         }
+        if (host.Mode == "auto") _nextLobbyAt = DateTime.UtcNow; // The next attempt needs a fresh voice check.
         string? error = null;
-        if (ex.Code == "session_exists") error = "Another LookHere host already shares this stream. Waiting…";
+        if (ex.Code == "session_exists") error = "This stream is still shared from an earlier or another LookHere session. Retrying…";
         else if (ex.Code == "rate_limited") error = "Relay is busy. Retrying…";
         else if (ex.Code == "server_busy") error = "Relay is full. Retrying…";
         else if (ex.Status == 0) error = ex.Code == "timeout" ? "Relay is waking up. Retrying…" : "Cannot reach the LookHere relay. Retrying…";
@@ -334,10 +338,10 @@ internal sealed partial class StandaloneManager
         host.NeedsCreate = true;
         host.NextCreateAt = DateTime.UtcNow.AddMilliseconds(delayMs);
         host.CreateAttempt = 0;
+        host.Layer = 0;
         host.SessionId = "";
         host.HostToken = "";
         host.OverlayToken = "";
-        host.JoinCode = "";
         host.WsUrl = "";
         host.Viewers.Clear();
         host.PointingCount = 0;
@@ -352,6 +356,7 @@ internal sealed partial class StandaloneManager
         if (_host == host) _host = null;
         _hostGen++;
         host.Stopped = true;
+        if (host.JoinCode.Length > 0) _keptInvite = (host.DiscoveryKey, host.JoinCode, DateTime.UtcNow.AddMinutes(2));
         var wire = host.Wire;
         host.Wire = null;
         if (wire != null) wire.EndAndClose();

@@ -2,6 +2,12 @@ using Forms = System.Windows.Forms;
 
 namespace LookHere;
 
+/// <summary>What the overlay child should show: its JSON line and the session layers that line carries (0 = none).</summary>
+internal sealed record OverlayPlan(string Json, int HostLayer, int ViewerLayer)
+{
+    public static readonly OverlayPlan None = new("", 0, 0);
+}
+
 internal sealed partial class StandaloneManager
 {
     // ---------------------------------------------------------------------------------------------
@@ -84,13 +90,13 @@ internal sealed partial class StandaloneManager
     /// <summary>
     /// One JSON line for the overlay child. Host and viewer layers travel together so one overlay
     /// process provides simultaneous sharing and viewing. Session tokens go over stdin only.
+    /// A layer stays for as long as its relay session does. Lost connections and hidden videos do not remove it.
     /// </summary>
-    private string BuildOverlayPayload()
+    private OverlayPlan BuildOverlayPlan()
     {
-        bool hostPart = _host != null && _host.State == "connected" && _host.SessionId.Length > 0 && _host.OverlayToken.Length > 0;
-        var viewer = _viewer != null && _viewer.SessionId.Length > 0 && _viewer.ViewerToken.Length > 0 ? _viewer : null;
-        if (_watchMode == "region" ? _watchRegion == null : _focus == null) viewer = null;
-        if (!hostPart && viewer == null) return "";
+        bool hostPart = _host is { SessionId.Length: > 0, OverlayToken.Length: > 0 };
+        var viewer = _viewer is { SessionId.Length: > 0, ViewerToken.Length: > 0 } ? _viewer : null;
+        if (!hostPart && viewer == null) return OverlayPlan.None;
 
         JsonObject options;
         try { options = Install.Options(); } catch { options = new JsonObject(); }
@@ -108,6 +114,7 @@ internal sealed partial class StandaloneManager
         if (hostPart)
         {
             var host = _host!;
+            root["layer"] = host.Layer;
             root["sessionId"] = host.SessionId;
             root["overlayToken"] = host.OverlayToken;
             if (_shareMode == "window" && _shareHwnd != 0)
@@ -130,6 +137,8 @@ internal sealed partial class StandaloneManager
             // Aspect is not part of the payload: the viewer layer receives it from the relay (ready/meta).
             root["viewer"] = new JsonObject
             {
+                ["layer"] = viewer.Layer,
+                ["paused"] = !HasWatchArea,
                 ["sessionId"] = viewer.SessionId,
                 ["viewerToken"] = viewer.ViewerToken,
                 ["cursorColor"] = cursorColor,
@@ -147,7 +156,7 @@ internal sealed partial class StandaloneManager
         root["dot"] = dot;
         root["showNames"] = showNames;
         root["drawing"] = drawing;
-        return root.ToJsonString();
+        return new OverlayPlan(root.ToJsonString(), hostPart ? _host!.Layer : 0, viewer?.Layer ?? 0);
     }
 
     private bool SyncOverlay(DateTime now)
@@ -163,34 +172,107 @@ internal sealed partial class StandaloneManager
         if (_overlayDirty)
         {
             _overlayDirty = false;
-            _overlayDesired = BuildOverlayPayload();
+            _overlayDesired = BuildOverlayPlan();
         }
-        string desired = _overlayDesired;
-        if (desired.Length == 0)
+        var desired = _overlayDesired;
+        if (process != null && _overlayStopping == process) return changed;
+        if (desired.Json.Length == 0)
         {
             if (process != null) RequestStopOverlay(process);
             return changed;
         }
-        if (process != null && _overlayPayloadSent == desired)
+        if (process == null)
         {
-            if (NeedsOverlayRecovery(_overlayStopping == process, _hostOverlayDeadline, now))
-            {
-                Install.Log("Host overlay unavailable. Restarting overlay with current session credentials.");
-                RequestStopOverlay(process);
-                _overlayNextStartAt = now.AddSeconds(2);
-                return true;
-            }
-            return changed;
+            if (now < _overlayNextStartAt) return changed;
+            StartOverlay(desired);
+            return true;
         }
-        if (process != null)
+        // New areas, options and sessions go to the running overlay, so nobody's pointer is interrupted.
+        if (_overlaySent.Json != desired.Json) return SendOverlay(process, desired, now) || changed;
+        // While the relay itself is out of reach, a new overlay process could not connect either.
+        if (_hostOverlayDeadline != DateTime.MaxValue && _host?.State != "connected") _hostOverlayDeadline = now.AddSeconds(25);
+        if (NeedsOverlayRecovery(_overlayStopping == process, _hostOverlayDeadline, now))
         {
-            // Payload changed (new session, new watch area, new options): stop the old process, start next tick.
+            Install.Log("Host overlay unavailable. Restarting overlay with current session credentials.");
             RequestStopOverlay(process);
-            return changed;
+            _overlayNextStartAt = now.AddSeconds(2);
+            return true;
         }
-        if (now < _overlayNextStartAt) return changed;
-        StartOverlay(desired);
-        return true;
+        return changed;
+    }
+
+    /// <summary>Updates the running overlay. A child that stops reading is restarted and never blocks this loop.</summary>
+    private bool SendOverlay(Process process, OverlayPlan plan, DateTime now)
+    {
+        if (!_overlayWrite.IsCompleted)
+        {
+            if (now - _overlayWriteAt < TimeSpan.FromSeconds(3)) return false;
+            Install.Log("Overlay stopped reading updates. Restarting it.");
+            RequestStopOverlay(process);
+            return true;
+        }
+        WriteOverlay(process, plan, now);
+        return OverlaySent(plan, now, false);
+    }
+
+    private void WriteOverlay(Process process, OverlayPlan plan, DateTime now)
+    {
+        _overlayWriteAt = now;
+        _overlayWrite = Task.Run(() =>
+        {
+            try
+            {
+                process.StandardInput.WriteLine(plan.Json);
+                process.StandardInput.Flush();
+            }
+            catch (Exception) { /* the overlay exited early; the next tick cleans it up */ }
+        });
+    }
+
+    /// <summary>Starts the connection deadlines of layers the overlay did not have before.</summary>
+    private bool OverlaySent(OverlayPlan plan, DateTime now, bool fresh)
+    {
+        bool host = fresh || plan.HostLayer != _overlaySent.HostLayer;
+        bool viewer = fresh || plan.ViewerLayer != _overlaySent.ViewerLayer;
+        _overlaySent = plan;
+        if (host)
+        {
+            _hostOverlayReady = false;
+            _hostOverlayDeadline = plan.HostLayer == 0 ? DateTime.MaxValue : now.AddSeconds(25);
+        }
+        if (viewer && plan.ViewerLayer != 0 && _viewer != null)
+        {
+            _viewer.State = "connecting";
+            _viewerDeadline = now.AddSeconds(15);
+        }
+        return host || viewer;
+    }
+
+    private void OnOverlayStatus(string line)
+    {
+        // "<layer> <status>". Layer numbers are never reused, so a late line from an earlier session matches nothing.
+        int space = line.IndexOf(' ');
+        if (space < 1 || !int.TryParse(line.AsSpan(0, space), out int layer) || layer < 1) return;
+        string status = line[(space + 1)..];
+        if (_host?.Layer == layer)
+        {
+            bool ready = status == "host-ready";
+            if (ready) _hostOverlayDeadline = DateTime.MaxValue;
+            else if (status == "host-render-failed") _hostOverlayDeadline = DateTime.UtcNow;
+            // The host connection normally hears the same news and moves on to a new session.
+            else if (status == "host-ended") _hostOverlayDeadline = DateTime.UtcNow.AddSeconds(3);
+            else if (_hostOverlayReady) _hostOverlayDeadline = DateTime.UtcNow.AddSeconds(25);
+            if (_hostOverlayReady == ready) return;
+            _hostOverlayReady = ready;
+            Install.Log(ready ? "Host overlay connected." : "Host overlay reconnecting.");
+            Publish();
+        }
+        else if (_viewer is { } viewer && viewer.Layer == layer)
+        {
+            if (status == "disconnected") { OnViewerSocketError(viewer); return; }
+            var flags = InspectViewerMessage(status);
+            OnViewerMessage(viewer, flags.Ready, flags.Ended, flags.CanPoint, flags.CodeRequired);
+        }
     }
 
     private static bool HasExited(Process process)
@@ -198,7 +280,7 @@ internal sealed partial class StandaloneManager
         try { return process.HasExited; } catch { return true; }
     }
 
-    private void StartOverlay(string payload)
+    private void StartOverlay(OverlayPlan plan)
     {
         try
         {
@@ -215,39 +297,10 @@ internal sealed partial class StandaloneManager
             var process = new Process { StartInfo = info };
             // The overlay owns the only viewer socket. A second connection with
             // the same token would evict it. Only status flags cross this pipe.
-            var viewer = _viewer;
-            int generation = _viewerGen;
-            var hosting = _host?.State == "connected" ? _host : null;
-            string? session = hosting?.SessionId;
             process.OutputDataReceived += (_, e) =>
             {
                 if (e.Data is not { Length: > 0 and <= 256 } line) return;
-                Post(() =>
-                {
-                    if (_overlayProcess != process || _overlayStopping == process) return;
-                    if (line.StartsWith("host-", StringComparison.Ordinal))
-                    {
-                        if (hosting == null || _host != hosting || hosting.SessionId != session) return;
-                        bool ready = line == "host-ready";
-                        if (ready) _hostOverlayDeadline = DateTime.MaxValue;
-                        else if (line is "host-render-failed" or "host-ended") _hostOverlayDeadline = DateTime.UtcNow;
-                        else if (_hostOverlayReady) _hostOverlayDeadline = DateTime.UtcNow.AddSeconds(25);
-                        if (_hostOverlayReady != ready)
-                        {
-                            _hostOverlayReady = ready;
-                            Install.Log(ready ? "Host overlay connected." : "Host overlay reconnecting.");
-                            Publish();
-                        }
-                        return;
-                    }
-                    if (viewer == null) return;
-                    if (line == "disconnected") OnViewerSocketError(generation, viewer);
-                    else
-                    {
-                        var flags = InspectViewerMessage(line);
-                        OnViewerMessage(generation, viewer, flags.Ready, flags.Ended, flags.CanPoint, flags.CodeRequired);
-                    }
-                });
+                Post(() => { if (_overlayProcess == process && _overlayStopping != process) OnOverlayStatus(line); });
             };
             process.ErrorDataReceived += (_, e) => { if (!string.IsNullOrEmpty(e.Data)) Install.Log("overlay: " + e.Data); };
             if (!process.Start())
@@ -259,21 +312,9 @@ internal sealed partial class StandaloneManager
             process.BeginErrorReadLine();
             process.BeginOutputReadLine();
             _overlayProcess = process;
-            _overlayPayloadSent = payload;
-            _hostOverlayReady = false;
-            _hostOverlayDeadline = hosting == null ? DateTime.MaxValue : DateTime.UtcNow.AddSeconds(25);
-            if (viewer != null && viewer.SessionId.Length > 0 && HasWatchArea)
-            {
-                viewer.State = "connecting";
-                _viewerDeadline = DateTime.UtcNow.AddSeconds(10);
-            }
             _overlayStopping = null;
-            try
-            {
-                process.StandardInput.WriteLine(payload);
-                process.StandardInput.Flush();
-            }
-            catch (IOException) { /* the overlay exited early; the next tick cleans it up */ }
+            WriteOverlay(process, plan, DateTime.UtcNow);
+            OverlaySent(plan, DateTime.UtcNow, true);
             Install.Log("Standalone overlay started.");
         }
         catch (Exception ex)
@@ -287,7 +328,7 @@ internal sealed partial class StandaloneManager
     {
         if (_overlayStopping == process) return;
         _overlayStopping = process;
-        try { process.StandardInput.Close(); } catch { }
+        CloseOverlayInput(process);
         _ = Task.Run(() =>
         {
             try
@@ -302,13 +343,19 @@ internal sealed partial class StandaloneManager
         });
     }
 
+    /// <summary>End of input tells the overlay to exit. A stuck write still owns the pipe, so then it is killed instead.</summary>
+    private void CloseOverlayInput(Process process)
+    {
+        try { if (_overlayWrite.Wait(100)) process.StandardInput.Close(); } catch { }
+    }
+
     private void CleanupOverlay(Process process)
     {
         if (_overlayProcess == process) _overlayProcess = null;
         _hostOverlayReady = false;
         bool expected = _overlayStopping == process;
         if (expected) _overlayStopping = null;
-        _overlayPayloadSent = "";
+        _overlaySent = OverlayPlan.None;
         try { process.Dispose(); } catch { }
         if (expected) return;
         Install.Log("Standalone overlay exited unexpectedly.");
@@ -334,8 +381,6 @@ internal sealed partial class StandaloneManager
     {
         if (!_suspended) return;
         _suspended = false;
-        _autoHostPausedFor = "";
-        _autoWatchPausedFor = "";
         _autoHostError = null;
         _autoHostErrorFor = "";
         _autoHostNextAt = DateTime.MinValue;
@@ -363,8 +408,8 @@ internal sealed partial class StandaloneManager
         {
             _overlayProcess = null;
             _overlayStopping = process;
-            _overlayPayloadSent = "";
-            try { process.StandardInput.Close(); } catch { }
+            _overlaySent = OverlayPlan.None;
+            CloseOverlayInput(process);
             try
             {
                 if (!process.WaitForExit(450))
@@ -378,12 +423,13 @@ internal sealed partial class StandaloneManager
             _overlayStopping = null;
             _overlayDirty = true;
         }
-        _overlayDesired = "";
+        _overlayDesired = OverlayPlan.None;
         Publish();
     }
 
     private async Task CleanupAsync()
     {
+        SaveWatch(closing: true);
         _hostGen++;
         _viewerGen++;
         _lobbyPollGen++;
@@ -412,7 +458,7 @@ internal sealed partial class StandaloneManager
         if (process != null)
         {
             _overlayStopping = process;
-            try { process.StandardInput.Close(); } catch { }
+            CloseOverlayInput(process);
             try
             {
                 if (!process.WaitForExit(500))

@@ -70,6 +70,10 @@ internal sealed partial class StandaloneManager
         if (_host != null && _host.Mode == "auto") RemoveHost(_host);
         if (_viewer != null && _viewer.Auto) StopViewerSession(_viewer);
         _signedIn = false;
+        ForgetWatch();
+        _viewerCodes.Clear();
+        _autoHostPausedFor = "";
+        _lobbyMissing = false;
         _hostGrant = _viewerGrant = null;
         _lobby = null;
         _lobbySig = "";
@@ -236,15 +240,14 @@ internal sealed partial class StandaloneManager
         _relayOffline = false;
         _lobbyError = null;
         _lobbyErrorShown = null;
-        _lastLobbyOkAt = now;
         bool dirty = recovering || _botReady != result.BotReady || _userId != result.UserId || _userName != result.UserName || _userAvatar != result.AvatarUrl;
         _userAvatar = result.AvatarUrl;
         _botReady = result.BotReady;
         _hostGrant = result.HostGrant;
         _viewerGrant = result.ViewerGrant;
-        // Never act on cached voice states while the Discord bot is offline.
         if (!string.IsNullOrEmpty(result.UserId) && _userId != null && result.UserId != _userId)
         {
+            ForgetWatch();
             _lobby = null;
             _lobbySig = "";
             _lobbyStreamsSig = "";
@@ -264,22 +267,37 @@ internal sealed partial class StandaloneManager
             lobby = lobby with { Streams = lobby.Streams.Where(s =>
                 s.UserId == _userId || !string.IsNullOrWhiteSpace(s.Handle)).ToList() };
         }
-        if (_lobby?.GuildId != lobby?.GuildId || _lobby?.ChannelId != lobby?.ChannelId)
+        // Discord rotates the bot's connection now and then, and for a moment the relay cannot see who is in voice.
+        // One empty answer does not mean you left. Ask again before letting go of the channel.
+        if (lobby == null && _lobby != null && (!result.BotReady || !_lobbyMissing))
         {
-            _selectedOwners.Clear();
-            _preferredOwner = "";
-            _focus = null;
+            _lobbyMissing = result.BotReady;
+            _nextLobbyAt = now.AddSeconds(result.BotReady ? 1 : 2);
+            if (dirty) Publish();
+            return;
+        }
+        _lobbyMissing = false;
+        _lastLobbyOkAt = now;
+        // Leaving voice ends the stream that automatic sharing was stopped for.
+        if (lobby == null && result.BotReady) _autoHostPausedFor = "";
+        string? channel = lobby == null ? null : lobby.GuildId + "/" + lobby.ChannelId;
+        if (channel != null && channel != _watchChannel)
+        {
+            // A choice never carries over to people in another channel.
+            ForgetWatch();
+            _watchChannel = channel;
+            if (_manualWatch == null) _focus = null;
         }
         string sig = LobbySignature(lobby);
         if (sig != _lobbySig)
         {
             _voiceKeys.Clear();
-            if (lobby != null && _selectedOwners.Count != 0)
-                _selectedOwners.RemoveWhere(id => !Standalone.IsStreaming(lobby, id));
             _lobbySig = sig;
             _lobby = lobby;
             dirty = true;
         }
+        foreach (string id in ChosenOwners())
+            if (lobby?.Streams.FirstOrDefault(s => s.UserId == id) is LobbyStream chosen) _watchNames[id] = chosen.Name;
         string streamsSig = AutoStreamSignature();
         if (streamsSig != _lobbyStreamsSig)
         {
@@ -358,6 +376,7 @@ internal sealed partial class StandaloneManager
         session.SessionId = joined.SessionId;
         session.ViewerToken = joined.ViewerToken;
         session.WsUrl = joined.WsUrl;
+        session.Layer = ++_layerSeq;
         session.CanPoint = joined.CanPoint;
         session.CodeRequired = joined.CodeRequired;
         Install.Log("Viewer joined. Attaching overlay.");
@@ -385,6 +404,14 @@ internal sealed partial class StandaloneManager
         session.Stopped = true;
         var now = DateTime.UtcNow;
 
+        // The host has a new invite code. Go on watching without the remembered one, then ask for it.
+        if (session.InviteCode != null && ex.Code is "invalid_code" or "too_many_attempts" && _viewerCodes.Remove(session.DiscoveryKey))
+        {
+            if (session.Auto) _nextLobbyAt = _nextAutoViewerAt = now;
+            else if (_manualWatch != null) _manualWatch.NextJoinAt = now;
+            Publish();
+            return;
+        }
         if (!session.Auto && _manualWatch != null)
         {
             _manualWatch.Attempt++;
@@ -451,9 +478,9 @@ internal sealed partial class StandaloneManager
         catch (JsonException) { return default; }
     }
 
-    private void OnViewerMessage(int gen, ViewerSession session, bool ready, bool ended, bool? canPoint, bool? codeRequired)
+    private void OnViewerMessage(ViewerSession session, bool ready, bool ended, bool? canPoint, bool? codeRequired)
     {
-        if (_viewer != session || _viewerGen != gen) return;
+        if (_viewer != session) return;
         if (ended) { HandleViewerLost(session); return; }
         bool changed = false;
         if (ready)
@@ -472,10 +499,11 @@ internal sealed partial class StandaloneManager
         if (changed) Publish();
     }
 
-    private void OnViewerSocketError(int gen, ViewerSession session)
+    private void OnViewerSocketError(ViewerSession session)
     {
-        if (_viewer != session || _viewerGen != gen) return;
-        if (session.State == "watching") { _viewerDeadline = DateTime.UtcNow.AddSeconds(10); session.State = "connecting"; Publish(); }
+        if (_viewer != session) return;
+        // The overlay reconnects by itself for as long as the relay keeps this viewer's place.
+        if (session.State == "watching") { _viewerDeadline = DateTime.UtcNow.AddSeconds(15); session.State = "connecting"; Publish(); }
     }
 
     private void HandleViewerLost(ViewerSession session)
@@ -520,13 +548,14 @@ internal sealed partial class StandaloneManager
             if (_viewer?.Auto == true) StopViewerSession(_viewer);
             _viewerNotice = null;
         }
+        SaveWatch();
         Publish();
     });
 
     /// <summary>Watches a specific live stream from the voice lobby (or switches to it).</summary>
     public void WatchOwner(string userId) => Post(() =>
     {
-        if (_lobby == null || _userId == null || Standalone.PickStream(_lobby, _userId, userId) == null) return;
+        if (_lobby == null || _userId == null || Standalone.PickStream(_lobby, _userId, userId) is not LobbyStream stream) return;
         _nextLobbyAt = DateTime.MinValue;
         if (_watchMode == "monitor")
         {
@@ -542,6 +571,7 @@ internal sealed partial class StandaloneManager
             _preferredOwner = userId;
             _focus = null;
         }
+        RememberWatch(stream);
         _autoWatchPausedFor = "";
         _viewerNotice = null;
         _viewerNoticeRetrying = false;
@@ -557,7 +587,7 @@ internal sealed partial class StandaloneManager
     });
 
     /// <summary>Re-joins the watched stream with an invite code so the viewer can point.</summary>
-    public void SubmitViewerCode(string code)
+    public void SubmitViewerCode(string code) => Post(() =>
     {
         string trimmed = (code ?? "").Trim();
         if (trimmed.Length == 0) return;
@@ -597,7 +627,7 @@ internal sealed partial class StandaloneManager
             catch (RelayException ex) { Post(() => OnCodeFailed(gen, submit, ex)); }
             catch (Exception ex) { Post(() => OnCodeFailed(gen, submit, new RelayException(0, "error", ex.Message))); }
         });
-    }
+    });
 
     private void OnCodeVerified(int gen, int submit, ViewerSession old, string code, SessionJoined joined)
     {
@@ -612,6 +642,7 @@ internal sealed partial class StandaloneManager
         }
         _viewerGen++;
         old.Stopped = true;
+        _viewerCodes[old.DiscoveryKey] = code;
         var next = new ViewerSession
         {
             Auto = old.Auto,
@@ -622,6 +653,7 @@ internal sealed partial class StandaloneManager
             SessionId = joined.SessionId,
             ViewerToken = joined.ViewerToken,
             WsUrl = joined.WsUrl,
+            Layer = ++_layerSeq,
             CanPoint = joined.CanPoint,
             CodeRequired = joined.CodeRequired,
             State = "connecting"

@@ -6,6 +6,8 @@ namespace LookHereOverlay;
 internal sealed class StartupPayload
 {
     public string WsUrl { get; init; } = "";
+    /// <summary>The launcher's number for this session. The same number again means: keep the connection, only update.</summary>
+    public int Layer { get; init; }
     public string SessionId { get; init; } = "";
     public string OverlayToken { get; init; } = "";
     public int Monitor { get; init; } = 1;
@@ -74,6 +76,7 @@ internal sealed class StartupPayload
         return new StartupPayload
         {
             WsUrl = uri.ToString(),
+            Layer = GetInt(root, "layer"),
             SessionId = sessionId,
             OverlayToken = token,
             Monitor = monitor,
@@ -119,6 +122,8 @@ internal sealed class StartupPayload
         bool requireFocus = !el.TryGetProperty("requireDiscordFocus", out var focusEl) || focusEl.ValueKind != JsonValueKind.False;
         return new ViewerLayer
         {
+            Layer = GetInt(el, "layer"),
+            Paused = el.TryGetProperty("paused", out var paused) && paused.ValueKind == JsonValueKind.True,
             SessionId = sessionId,
             ViewerToken = token,
             WsUrl = uri.ToString(),
@@ -134,6 +139,9 @@ internal sealed class StartupPayload
         };
     }
 
+    private static int GetInt(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out int value) ? value : 0;
+
     private static string GetString(JsonElement root, string name)
     {
         if (root.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.String)
@@ -145,6 +153,9 @@ internal sealed class StartupPayload
 /// <summary>Standalone viewer layer: draws other viewers' pointers over a watched stream area and sends local pointing.</summary>
 internal sealed class ViewerLayer
 {
+    public int Layer { get; init; }
+    /// <summary>The video is not on screen right now. Stay connected, but show and send nothing.</summary>
+    public bool Paused { get; init; }
     public required string SessionId { get; init; }
     public required string ViewerToken { get; init; }
     public required string WsUrl { get; init; }
@@ -157,6 +168,16 @@ internal sealed class ViewerLayer
     public int HotkeyVk { get; init; } = 0xA0;
     public long FocusWindow { get; init; }
     public bool RequireDiscordFocus { get; init; } = true;
+}
+
+/// <summary>One status line per event for the launcher, "&lt;layer&gt; &lt;status&gt;". Without a layer number, just the status.</summary>
+internal static class StatusPipe
+{
+    public static void Write(int layer, string status)
+    {
+        try { Console.Out.WriteLine(layer == 0 ? status : layer + " " + status); }
+        catch (IOException) { /* Parent closed the pipe. */ }
+    }
 }
 
 internal sealed class ViewerInfo

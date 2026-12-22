@@ -22,10 +22,14 @@ internal static class RelayApi
 
     private static HttpClient CreateClient()
     {
-        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(75) };
+        var client = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("LookHere/" + Install.VersionOf("launcher"));
         return client;
     }
+
+    // A sleeping relay can take a minute to wake up. One that answered just now is only this slow if the connection died.
+    private static long _answeredAt = -60000;
+    private static TimeSpan Patience => TimeSpan.FromSeconds(Environment.TickCount64 - Volatile.Read(ref _answeredAt) < 60000 ? 10 : 75);
 
     private static async Task<(int Status, JsonNode? Json)> Request(HttpMethod method, string path, JsonObject? body, string? bearer, CancellationToken ct)
     {
@@ -35,10 +39,13 @@ internal static class RelayApi
             request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
         if (bearer != null)
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(Patience);
         try
         {
-            using var response = await Client.SendAsync(request, HttpCompletionOption.ResponseContentRead, ct);
-            string text = await response.Content.ReadAsStringAsync(ct);
+            using var response = await Client.SendAsync(request, HttpCompletionOption.ResponseContentRead, limit.Token);
+            string text = await response.Content.ReadAsStringAsync(limit.Token);
+            if ((int)response.StatusCode < 500) Volatile.Write(ref _answeredAt, Environment.TickCount64);
             JsonNode? json = null;
             if (text.Length > 0 && text.Length <= 65536)
             {
@@ -67,7 +74,7 @@ internal static class RelayApi
         {
             "membership_required" => "Refreshing voice channel access…",
             "session_not_found" => "No live stream uses that lobby code yet.",
-            "session_exists" => "A LookHere session already exists for this stream.",
+            "session_exists" => "This stream is already shared from another LookHere session.",
             "invalid_code" => "The invite code is not correct.",
             "too_many_attempts" => "Too many wrong invite codes. Wait a few minutes and try again.",
             "invalid_discovery_key" => "That lobby code is not valid.",
@@ -104,7 +111,7 @@ internal static class RelayApi
         return new DiscordConfigInfo(configured, configured ? clientId : null, json?["botReady"]?.GetValue<bool>() == true);
     }
 
-    public static async Task<SessionCreated> CreateSession(string discoveryKey, bool enabled, string access, CancellationToken ct, string? grant = null)
+    public static async Task<SessionCreated> CreateSession(string discoveryKey, bool enabled, string access, CancellationToken ct, string? grant = null, string keepCode = "")
     {
         var body = new JsonObject
         {
@@ -112,6 +119,8 @@ internal static class RelayApi
             ["hostOnly"] = true,
             ["config"] = new JsonObject { ["enabled"] = enabled, ["access"] = access, ["maxPointers"] = 8, ["cursorTimeoutMs"] = 2500 }
         };
+        // After an interruption the same invite code goes on working. Relays before 0.6.8 ignore this and pick a new one.
+        if (keepCode.Length > 0) body["joinCode"] = keepCode;
         var (status, json) = await Request(HttpMethod.Post, "/api/sessions", body, grant, ct);
         if (status != 201) throw Failure(status, json);
         string sessionId = json?["sessionId"]?.ToString() ?? throw new RelayException(502, "invalid_response");

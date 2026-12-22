@@ -32,18 +32,21 @@ internal sealed class DiscordAuth
 
     private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("LookHere.Discord.v1");
     private readonly string _file;
+    private readonly HttpClient _http;
     private DiscordToken? _token;
     private bool _loaded;
     private int _generation;
 
-    public DiscordAuth(string? file = null)
+    /// <param name="discord">Test hook: answers in place of Discord.</param>
+    public DiscordAuth(string? file = null, HttpMessageHandler? discord = null)
     {
         _file = file ?? Path.Combine(Install.Root, "discord.dat");
+        _http = discord == null ? Http : CreateClient(discord);
     }
 
-    private static HttpClient CreateClient()
+    private static HttpClient CreateClient(HttpMessageHandler? handler = null)
     {
-        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+        var client = new HttpClient(handler ?? new HttpClientHandler()) { Timeout = TimeSpan.FromSeconds(20) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("LookHere/" + Install.VersionOf("launcher"));
         client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
         return client;
@@ -114,7 +117,6 @@ internal sealed class DiscordAuth
     internal DiscordToken? LoadToken()
     {
         if (_loaded) return _token;
-        _loaded = true;
         _token = null;
         try
         {
@@ -124,11 +126,17 @@ internal sealed class DiscordAuth
                 var token = JsonSerializer.Deserialize<DiscordToken>(plain, JsonSerializerOptions.Web);
                 if (token != null && !string.IsNullOrEmpty(token.AccessToken) && token.ClientId.Length > 0) _token = token;
             }
+            _loaded = true;
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is InvalidDataException or JsonException)
         {
             Install.Log("Discord token load failed: " + ex.Message);
-            _token = null;
+            _loaded = true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Busy, for example during a virus scan. The next look reads it again.
+            Install.Log("Discord token is not readable right now: " + ex.Message);
         }
         return _token;
     }
@@ -175,15 +183,21 @@ internal sealed class DiscordAuth
             }, ct);
             // A sign-out or newer sign-in that finished during the request wins; never save over it.
             if (generation != _generation) return null;
-            SaveToken(new DiscordToken(next.AccessToken, next.RefreshToken ?? token.RefreshToken, ExpiryFrom(next.ExpiresIn), clientId));
+            try { SaveToken(new DiscordToken(next.AccessToken, next.RefreshToken ?? token.RefreshToken, ExpiryFrom(next.ExpiresIn), clientId)); }
+            catch (Exception ex)
+            {
+                // Still signed in for as long as LookHere runs.
+                Install.Log("Could not store the renewed Discord sign-in: " + ex.Message);
+            }
             return next.AccessToken;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
         }
-        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or JsonException or InvalidDataException)
         {
+            // Only a clear refusal from Discord ends the sign-in.
             throw new RelayException(503, "discord_unavailable");
         }
         catch (Exception)
@@ -199,14 +213,15 @@ internal sealed class DiscordAuth
     private static long ExpiryFrom(double expiresIn) =>
         DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + (long)Math.Max(60, expiresIn) * 1000 - 30000;
 
-    private static async Task<TokenResponse> TokenRequest(Dictionary<string, string> form, CancellationToken ct)
+    private async Task<TokenResponse> TokenRequest(Dictionary<string, string> form, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, Standalone.TokenEndpoint) { Content = new FormUrlEncodedContent(form) };
-        using var response = await Http.SendAsync(request, ct);
+        using var response = await _http.SendAsync(request, ct);
         string text = await response.Content.ReadAsStringAsync(ct);
-        if ((int)response.StatusCode >= 500 || (int)response.StatusCode == 429) throw new HttpRequestException();
-        if (!response.IsSuccessStatusCode)
+        if ((int)response.StatusCode is 400 or 401)
             throw new InvalidOperationException("Discord token request failed (" + (int)response.StatusCode + ").");
+        if (!response.IsSuccessStatusCode)
+            throw new HttpRequestException("Discord is not answering right now (" + (int)response.StatusCode + "). Try again in a moment.");
         using var doc = JsonDocument.Parse(text);
         var root = doc.RootElement;
         string access = root.TryGetProperty("access_token", out var a) && a.ValueKind == JsonValueKind.String ? a.GetString() ?? "" : "";

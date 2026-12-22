@@ -38,8 +38,8 @@ internal sealed class ViewerOverlayForm : Form
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
 
-    private readonly StartupPayload _payload;
-    private readonly ViewerLayer _viewer;
+    private StartupPayload _payload;
+    private ViewerLayer _viewer;
     private readonly CancellationTokenSource _cts = new();
     private readonly Dictionary<string, ViewerInfo> _peers = new(StringComparer.Ordinal);
     private readonly Dictionary<string, PointerState> _pointers = new(StringComparer.Ordinal);
@@ -70,6 +70,8 @@ internal sealed class ViewerOverlayForm : Form
     // Local pointing state (the relay never echoes our own pointer back to us).
     private readonly DrawPress _press = new();
     private bool _shown;
+    private bool _paused;
+    private bool _idle = true;
     private bool _suspended;
     private bool _relayDrawing;
     private long _drawSeq;
@@ -100,6 +102,7 @@ internal sealed class ViewerOverlayForm : Form
         _viewer = payload.Viewer ?? throw new InvalidOperationException("Viewer payload is required.");
         _area = _viewer.Area;
         _aspect = _viewer.Aspect;
+        _paused = _viewer.Paused;
         _bounds = CaptureArea.FitContent(_area, _aspect);
 
         FormBorderStyle = FormBorderStyle.None;
@@ -116,6 +119,25 @@ internal sealed class ViewerOverlayForm : Form
             OnInputTick();
             if (_animating && !_exitRequested && IsHandleCreated) OnAnimationTick();
         };
+    }
+
+    internal int Layer => _viewer.Layer;
+    internal string? CursorColor => _viewer.CursorColor;
+
+    /// <summary>Follows the video to a new place, pauses with it or takes new options, on the same relay connection.</summary>
+    internal void Apply(StartupPayload next)
+    {
+        _payload = next;
+        _viewer = next.Viewer!;
+        _area = _viewer.Area;
+        _paused = _viewer.Paused;
+        _bounds = CaptureArea.FitContent(_area, _aspect);
+        if (!next.Drawing)
+        {
+            _drawing.Clear();
+            StopLocalDrawing();
+        }
+        Draw();
     }
 
     protected override CreateParams CreateParams
@@ -145,8 +167,7 @@ internal sealed class ViewerOverlayForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        NativeMethods.SetWindowPos(Handle, NativeMethods.HWND_TOPMOST, 0, 0, 0, 0,
-            NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOOWNERZORDER);
+        NativeMethods.RaiseTopmost(Handle);
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041) && !CaptureArea.SetWindowDisplayAffinity(Handle, 0x11))
             Log("Windows capture exclusion unavailable for the viewer overlay.");
         Draw();
@@ -260,7 +281,12 @@ internal sealed class ViewerOverlayForm : Form
                         {
                             // Session ended or this viewer token was replaced. The launcher decides what next.
                             exitAfterClose = true;
-                            PostToUi(RequestExit);
+                            PostToUi(() =>
+                            {
+                                if (_exitRequested) return;
+                                ReportStatus(JsonSerializer.Serialize(new { t = "end", canPoint = false, codeRequired = false }));
+                                RequestExit();
+                            });
                         }
                         break;
                     }
@@ -324,11 +350,7 @@ internal sealed class ViewerOverlayForm : Form
         }
     }
 
-    private static void ReportStatus(string line)
-    {
-        try { Console.Out.WriteLine(line); }
-        catch (IOException) { /* Parent closed the pipe. */ }
-    }
+    private void ReportStatus(string line) => StatusPipe.Write(Layer, line);
 
     private void OnSocketDisconnected()
     {
@@ -450,7 +472,10 @@ internal sealed class ViewerOverlayForm : Form
                     HandleReady(root);
                     break;
                 case "state":
+                    bool couldPoint = _canPoint;
                     _canPoint = root.TryGetProperty("canPoint", out var canEl) && canEl.ValueKind == JsonValueKind.True;
+                    // Permission is back, so a key that is still held may point again.
+                    if (_canPoint && !couldPoint) _suspended = false;
                     _codeRequired = root.TryGetProperty("codeRequired", out var codeEl) && codeEl.ValueKind == JsonValueKind.True;
                     ReadConfig(root);
                     break;
@@ -583,6 +608,7 @@ internal sealed class ViewerOverlayForm : Form
 
         double? aspect = ReadAspect(root);
         if (aspect is double a) ApplyAspect(a);
+        _suspended = false;
         _ready = true;
         RedrawStatic();
     }
@@ -742,7 +768,7 @@ internal sealed class ViewerOverlayForm : Form
         bool ping = (GetAsyncKeyState(_viewer.PingVk) & 0x8000) != 0;
         bool draw = shared ? ping : (GetAsyncKeyState(_viewer.DrawVk) & 0x8000) != 0;
         if (!keyDown && !ping && !draw) _suspended = false;
-        bool allowed = inside && _ready && _canPoint && !_suspended &&
+        bool allowed = inside && _ready && _canPoint && !_suspended && !_paused &&
             (keyDown || (_viewer.IndependentActions && (ping || draw || _shown))) && DiscordInForeground(pt);
         long now = Environment.TickCount64;
         bool changed = false;
@@ -962,7 +988,10 @@ internal sealed class ViewerOverlayForm : Form
     {
         if (!IsHandleCreated) return;
         _drawing.Prune(_clock.ElapsedMilliseconds);
-        bool idle = _pointers.Count == 0 && _pings.Count == 0 && !_ringVisible && !_drawing.Any;
+        bool idle = _paused || (_pointers.Count == 0 && _pings.Count == 0 && !_ringVisible && !_drawing.Any);
+        // Another always-on-top window can have covered this one since somebody last pointed.
+        if (_idle && !idle) NativeMethods.RaiseTopmost(Handle);
+        _idle = idle;
         if (idle || _bounds.IsEmpty) _surface = new Rectangle(0, 0, 1, 1);
         if (!idle && !_bounds.IsEmpty)
         {

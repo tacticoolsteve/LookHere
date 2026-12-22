@@ -25,6 +25,9 @@ import {
 export interface LookHereServerOptions {
     hostGraceMs?: number;
     viewerGraceMs?: number;
+    botGraceMs?: number;
+    hostProbeMs?: number;
+    voiceSweepMs?: number;
     authTimeoutMs?: number;
     heartbeatMs?: number;
     pointerSweepMs?: number;
@@ -99,6 +102,9 @@ interface DrawStroke {
 interface Session {
     hostOnly: boolean;
     voiceHost?: string;
+    voiceGuild?: string;
+    /** Set while the bot cannot see the voice channel, so membership is unknown rather than lost. */
+    unseenSince: number | null;
     id: string;
     discoveryKey: string;
     hostTokenHash: string;
@@ -126,6 +132,8 @@ interface Session {
 interface SocketState {
     ip: string;
     bucket: TokenBucket;
+    /** Allowance for frames over the normal rate, such as the backlog of a connection that froze. */
+    excess: TokenBucket;
     authTimer: NodeJS.Timeout | null;
     authed: boolean;
     role: "host" | "viewer" | "overlay" | null;
@@ -193,8 +201,11 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
     const opts = {
         hostGraceMs: options.hostGraceMs ?? LIMITS.hostGraceMs,
         viewerGraceMs: options.viewerGraceMs ?? LIMITS.viewerGraceMs,
+        botGraceMs: options.botGraceMs ?? LIMITS.botGraceMs,
+        hostProbeMs: options.hostProbeMs ?? LIMITS.hostProbeMs,
+        voiceSweepMs: options.voiceSweepMs ?? 5000,
         authTimeoutMs: options.authTimeoutMs ?? LIMITS.authTimeoutMs,
-        heartbeatMs: options.heartbeatMs ?? 30000,
+        heartbeatMs: options.heartbeatMs ?? 15000,
         pointerSweepMs: options.pointerSweepMs ?? 500,
         drawFadeMs: options.drawFadeMs ?? LIMITS.drawFadeMs,
         drawSweepMs: options.drawSweepMs ?? 500,
@@ -854,7 +865,10 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         const state = sockets.get(ws);
         if (!state || ws.readyState !== WebSocket.OPEN) return;
         const now = Date.now();
-        if (!takeToken(state.bucket, now)) {
+        // A connection that froze for a moment delivers its backlog all at once. Skip those frames instead of
+        // disconnecting the person, and only cut off senders that keep flooding.
+        const over = !takeToken(state.bucket, now);
+        if (over && (!state.authed || !takeToken(state.excess, now))) {
             closeSocket(ws, 4002, "rate_limited");
             return;
         }
@@ -866,6 +880,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         }
         if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return;
         const msg = parsed as Record<string, unknown>;
+        if (over && (msg.t === "p" || msg.t === "d" || msg.t === "ping")) return;
 
         if (!state.authed) {
             if (msg.t === "auth") handleAuth(ws, state, msg);
@@ -910,6 +925,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         const state: SocketState = {
             ip,
             bucket: makeBucket(48, 36),
+            excess: makeBucket(600, 36),
             authTimer: null,
             authed: false,
             role: null,
@@ -1028,8 +1044,11 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         return "vc1_" + createHash("sha256").update(input).digest().subarray(0, 16).toString("base64url");
     }
 
+    /** A lease is renewed by each verified lobby request. New access needs one. Running streams rely on the bot. */
+    const signedIn = (userId: string) => (leases.get(userId) ?? 0) > Date.now();
+
     function matchingLobby(userId: string, key: string, host: boolean, grant?: Grant) {
-        if (!opts.discord?.botReady() || (leases.get(userId) ?? 0) <= Date.now()) return false;
+        if (!opts.discord?.botReady()) return false;
         const lobby = opts.discord.lobbyFor(userId);
         if (!lobby || (grant && (grant.guildId !== lobby.guildId || grant.channelId !== lobby.channelId))) return false;
         const matched = lobby.streams.some(stream => {
@@ -1045,16 +1064,28 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         if (!/^Bearer [A-Za-z0-9_-]{43}$/.test(header)) return;
         const hash = sha256(header.slice(7));
         const grant = grants.get(hash);
-        if (!grant || grant.role !== role || grant.expires <= Date.now()
+        if (!grant || grant.role !== role || grant.expires <= Date.now() || !signedIn(grant.userId)
             || !matchingLobby(grant.userId, key, role === "host", grant)) return;
         // Consumption is synchronous with creation. A host which hasn't connected
         // yet must not burn a waiting viewer's permission on every 404.
         return { guildId: grant.guildId, userId: grant.userId, consume: () => grants.delete(hash) };
     }
 
+    /** Whether the bot currently receives voice states for this server. */
+    function canSee(guildId: string | undefined): boolean {
+        return opts.discord?.botReady() === true && (!guildId || opts.discord.guildReady?.(guildId) !== false);
+    }
+
     function reconcileVoice(): void {
+        const now = Date.now();
         for (const session of sessions.values()) {
             if (!session.voiceHost) continue;
+            if (!canSee(session.voiceGuild)) {
+                // Discord closes bot connections as a matter of routine. Nobody has left the call, so keep the
+                // stream running and check again once the bot is back. New access still needs a working bot.
+                session.unseenSince ??= now;
+                if (now - session.unseenSince < opts.botGraceMs) continue;
+            } else session.unseenSince = null;
             if (!matchingLobby(session.voiceHost, session.discoveryKey, true)) {
                 endSession(session, "voice_ended");
                 continue;
@@ -1076,23 +1107,49 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             }
         }
     }
-    opts.discord?.onChange?.(() => {
-        if (!opts.discord?.botReady()) {
-            grants.clear();
-            leases.clear();
-            profiles.clear();
+    /** People in a running stream keep their name and picture even when their sign-in could not be renewed. */
+    function inSession(userId: string): boolean {
+        for (const session of sessions.values()) {
+            if (session.voiceHost === userId) return true;
+            for (const viewer of session.viewers.values()) if (viewer.voiceUser === userId) return true;
         }
+        return false;
+    }
+    opts.discord?.onChange?.(() => {
+        if (!opts.discord?.botReady()) grants.clear();
         reconcileVoice();
     });
     const voiceSweep = setInterval(() => {
         const now = Date.now();
         for (const [key, grant] of grants) if (grant.expires <= now) grants.delete(key);
-        for (const [id, expires] of leases) if (expires <= now) { leases.delete(id); profiles.delete(id); }
+        for (const [id, expires] of leases) if (expires <= now) leases.delete(id);
         reconcileVoice();
-    }, 5000);
+        for (const id of profiles.keys()) if (!leases.has(id) && !inSession(id)) profiles.delete(id);
+    }, opts.voiceSweepMs);
     voiceSweep.unref();
 
-    function createSession(req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>): void {
+    /** After sleep or a network change the old connection can look open for a while, so ask it for an answer. */
+    function hostResponds(session: Session): Promise<boolean> {
+        const ws = session.hostSocket;
+        if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.resolve(false);
+        return new Promise(resolve => {
+            const finish = (alive: boolean) => {
+                clearTimeout(timer);
+                ws.off("pong", answered);
+                ws.off("close", gone);
+                // The host may have reconnected with its own token in the meantime.
+                resolve(alive || (session.hostConnected && session.hostSocket !== ws));
+            };
+            const answered = () => finish(true);
+            const gone = () => finish(false);
+            const timer = setTimeout(gone, opts.hostProbeMs);
+            ws.on("pong", answered);
+            ws.on("close", gone);
+            try { ws.ping(); } catch { finish(false); }
+        });
+    }
+
+    async function createSession(req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>): Promise<void> {
         if (!httpLimiter.consume(`create:${hostIpOf(req)}`, 12, 0.2)) {
             respond(res, 429, { error: "rate_limited" });
             return;
@@ -1102,15 +1159,30 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             return;
         }
         const protectedStream = voiceKey.test(body.discoveryKey);
-        const grant = protectedStream ? authorize(req, body.discoveryKey, "host") : undefined;
+        let grant = protectedStream ? authorize(req, body.discoveryKey, "host") : undefined;
         if (protectedStream && !grant) {
             respond(res, 403, { error: "membership_required" });
             return;
         }
-        const existingId = sessionsByDiscovery.get(body.discoveryKey);
-        if (existingId && sessions.has(existingId)) {
-            respond(res, 409, { error: "session_exists" });
-            return;
+        const existing = sessions.get(sessionsByDiscovery.get(body.discoveryKey) ?? "");
+        if (existing) {
+            // Only the verified owner can replace a stream, and only when its old connection no longer answers.
+            if (!grant || grant.userId !== existing.voiceHost || await hostResponds(existing)) {
+                respond(res, 409, { error: "session_exists" });
+                return;
+            }
+            // The wait can outlast the request, the permission or the owner's place in the call.
+            if (res.destroyed) return;
+            grant = authorize(req, body.discoveryKey, "host");
+            if (!grant) {
+                respond(res, 403, { error: "membership_required" });
+                return;
+            }
+            endSession(existing, "replaced");
+            if (sessionsByDiscovery.has(body.discoveryKey)) {
+                respond(res, 409, { error: "session_exists" });
+                return;
+            }
         }
         if (sessions.size >= opts.maxSessions) {
             respond(res, 503, { error: "server_busy" });
@@ -1133,11 +1205,14 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         const session: Session = {
             hostOnly: protectedStream || body.hostOnly === true,
             voiceHost: grant?.userId,
+            voiceGuild: grant?.guildId,
+            unseenSince: null,
             id,
             discoveryKey: body.discoveryKey,
             hostTokenHash: sha256(hostToken),
             overlayTokenHash: sha256(overlayToken),
-            joinCode: createJoinCode(max => randomInt(max)),
+            // A host that restarts a stream sends its previous code, so invited viewers keep their access.
+            joinCode: normalizeJoinCode(body.joinCode) ?? createJoinCode(max => randomInt(max)),
             config,
             createdAt: now,
             hostSocket: null,
@@ -1303,6 +1378,10 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         });
     });
 
+    // Outlast the proxy's idle connections. Otherwise it can reuse one that is just closing and a request fails.
+    server.keepAliveTimeout = 120000;
+    server.headersTimeout = 125000;
+
     // Discord OAuth access tokens arrive only in the Authorization header over HTTPS. They are
     // checked against /users/@me with a short cache and are never stored, echoed or logged.
     async function handleDiscordLobby(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -1341,23 +1420,24 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             return;
         }
         const userId = user.id;
+        const now = Date.now();
+        leases.set(userId, now + 30000);
+        profiles.set(userId, { name: user.username, handle: user.handle, avatarUrl: avatarUrl(user) });
         let lobby = discord.botReady() ? discord.lobbyFor(userId) : null;
+        // Right after the bot returns, a missing lobby can simply mean Discord has not sent that server yet.
+        const botReady = discord.botReady() && (lobby !== null || discord.syncing?.() !== true);
         let hostGrant, viewerGrant;
         if (lobby) {
-            const now = Date.now();
-            leases.set(user.id, now + 30000);
-            profiles.set(user.id, { name: user.username, handle: user.handle, avatarUrl: avatarUrl(user) });
             // Filter only the response. Keep the gateway directory intact for authorization.
             // Include self immediately so the first poll can start automatic hosting.
+            const live = (id: string) => sessions.get(sessionsByDiscovery.get(voiceDiscovery(lobby!.guildId, lobby!.channelId, id)) ?? "")?.hostConnected === true;
             const streams = lobby.streams
-                .filter(s => s.userId === userId || ((leases.get(s.userId) ?? 0) > now && profiles.get(s.userId)?.handle))
+                .filter(s => s.userId === userId || (profiles.get(s.userId)?.handle && (signedIn(s.userId) || live(s.userId))))
                 .map(s => {
                     const handle = profiles.get(s.userId)?.handle;
                     const name = displayName(lobby!.guildId, s.userId);
                     if (!handle || s.userId === userId) return handle ? { ...s, handle, name } : s;
-                    const key = voiceDiscovery(lobby!.guildId, lobby!.channelId, s.userId);
-                    const session = sessions.get(sessionsByDiscovery.get(key) ?? "");
-                    return { ...s, handle, name, avatarUrl: profiles.get(s.userId)?.avatarUrl, ready: !!session?.hostConnected && !session.ended };
+                    return { ...s, handle, name, avatarUrl: profiles.get(s.userId)?.avatarUrl, ready: live(s.userId) };
                 });
             lobby = { ...lobby, streams };
             const base = { userId: user.id, guildId: lobby.guildId, channelId: lobby.channelId, expires: now + 15000 };
@@ -1367,7 +1447,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         respond(res, 200, {
             hostGrant, viewerGrant,
             configured: true,
-            botReady: discord.botReady(),
+            botReady,
             user: { id: user.id, username: user.username, avatarUrl: avatarUrl(user) },
             lobby
         });
@@ -1446,7 +1526,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             respond(res, parsed.status, { error: parsed.error });
             return;
         }
-        if (url.pathname === "/api/sessions") createSession(req, res, parsed.value);
+        if (url.pathname === "/api/sessions") await createSession(req, res, parsed.value);
         else joinSession(req, res, parsed.value);
     }
 

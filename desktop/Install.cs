@@ -120,6 +120,19 @@ static class Install
         ? JsonNode.Parse(File.ReadAllText(file))?.AsObject() ?? throw new InvalidDataException("Empty settings file.")
         : new JsonObject();
 
+    /// <summary>LookHere's own settings. A damaged file is set aside, so the app still opens, with defaults.</summary>
+    public static JsonObject LoadOrReset(string file)
+    {
+        try { return Load(file); }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException or InvalidOperationException)
+        {
+            Log(Path.GetFileName(file) + " was damaged. Using defaults: " + ex.Message);
+            try { File.Move(file, file + ".damaged", true); }
+            catch (Exception move) when (move is IOException or UnauthorizedAccessException) { }
+            return new JsonObject();
+        }
+    }
+
     public static void Log(string message)
     {
         try
@@ -127,7 +140,7 @@ static class Install
             Directory.CreateDirectory(Root);
             var file = Path.Combine(Root, "launcher.log");
             if (File.Exists(file) && new FileInfo(file).Length > 262144) File.Move(file, file + ".old", true);
-            File.AppendAllText(file, $"{DateTime.Now:u} {message}\n");
+            File.AppendAllText(file, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss zzz} {message}\n");
         }
         catch { }
     }
@@ -304,11 +317,14 @@ static class Install
 
     public static JsonObject Options()
     {
-        if (File.Exists(PointerFile)) return Load(PointerFile);
+        if (File.Exists(PointerFile)) return LoadOrReset(PointerFile);
         var options = new JsonObject();
         if (File.Exists(Patcher))
         {
-            var previous = LegacyOptions();
+            JsonObject previous;
+            // Vencord's file is not ours to repair.
+            try { previous = LegacyOptions(); }
+            catch (Exception ex) when (ex is JsonException or InvalidDataException or InvalidOperationException) { return options; }
             foreach (var key in new[] { "holdHotkey", "scale", "showNames", "dot" })
                 if (previous[key] != null) options[key] = previous[key]!.DeepClone();
         }

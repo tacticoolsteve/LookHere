@@ -43,6 +43,8 @@ internal sealed class StandaloneSnapshot
     public string ViewerMode { get; init; } = "";
     public string WatchingName { get; init; } = "";
     public string[] SelectedOwners { get; init; } = [];
+    /// <summary>The chosen friend, while their stream or the relay is away. Watching resumes by itself.</summary>
+    public string? WaitingFor { get; init; }
     public string? WatchingOwnerId { get; init; }
     public bool CodeRequired { get; init; }
     public bool CanPoint { get; init; }
@@ -65,6 +67,7 @@ internal sealed class HostSession
     public string DiscoveryKey = "";
     public string? OwnerId;
     public string SessionId = "", HostToken = "", OverlayToken = "", JoinCode = "", WsUrl = "";
+    public int Layer; // Names this session's overlay layer in status lines.
     public string State = "idle"; // starting, connecting, connected, reconnecting
     public string? Error;
     public bool InviteOnly;
@@ -125,8 +128,8 @@ internal sealed class ViewerSession
     public string? OwnerId;
     public string? StreamName;
     public string SessionId = "", ViewerToken = "", WsUrl = "";
+    public int Layer;
     public bool CanPoint, CodeRequired;
-    public DateTime? DetachedAt;
     public string State = "joining"; // joining, connecting, watching
     public string? Error;
     public string? InviteCode;
@@ -167,6 +170,12 @@ internal sealed partial class StandaloneManager : IDisposable
     private bool _autoLobby = true;
     private readonly HashSet<string> _selectedOwners = new(StringComparer.Ordinal);
     private string _preferredOwner = "";
+    // A choice belongs to the channel it was made in and outlives short interruptions there. A fixed region
+    // cannot tell whose video it shows, so it waits less for a friend to come back.
+    private static readonly TimeSpan WatchMemory = TimeSpan.FromMinutes(30), RegionWatchMemory = TimeSpan.FromMinutes(2);
+    private readonly Dictionary<string, string> _watchNames = new(StringComparer.Ordinal);
+    private string _watchChannel = "", _watchSaved = "";
+    private DateTime _watchSeenAt = DateTime.MinValue;
     private bool _inviteOnly;
     private string _shareMode = "monitor";
     private int _shareMonitor = 1;
@@ -176,8 +185,21 @@ internal sealed partial class StandaloneManager : IDisposable
     private Area? _shareRegion;
     private string _watchMode = "monitor";
     private FocusedTile? _focus;
-    public void SetFocus(FocusedTile? tile) => Post(() =>
+    private static readonly TimeSpan FocusGrace = TimeSpan.FromSeconds(2);
+    private DateTime _focusMissingSince = DateTime.MaxValue;
+    private string _focusMissingWhy = "";
+
+    /// <summary>Reports the enlarged Discord video, or why none was found. A missed reading does not interrupt watching.</summary>
+    public void SetFocus(FocusedTile? tile, string why = "") => Post(() =>
     {
+        if (tile == null && _focus != null)
+        {
+            // Supervise lets go of the video if it stays away.
+            if (_focusMissingSince == DateTime.MaxValue) _focusMissingSince = DateTime.UtcNow;
+            _focusMissingWhy = why;
+            return;
+        }
+        _focusMissingSince = DateTime.MaxValue;
         if (_watchMode == "monitor" && tile != null)
         {
             var screen = MonitorArea(_watchMonitor);
@@ -216,10 +238,11 @@ internal sealed partial class StandaloneManager : IDisposable
     private string? _lobbyError;
     private string? _lobbyErrorShown;
     private bool _relayOffline;
-    private bool _lobbyPolling;
+    private bool _lobbyPolling, _lobbyMissing;
     private string? _hostGrant, _viewerGrant;
     private DateTime _nextLobbyAt = DateTime.MinValue;
     private DateTime _lastLobbyOkAt = DateTime.MinValue;
+    private static readonly TimeSpan LobbyMemory = TimeSpan.FromSeconds(60);
 
     // Host state (loop thread).
     private HostSession? _host;
@@ -231,6 +254,8 @@ internal sealed partial class StandaloneManager : IDisposable
     private string _autoHostPausedFor = "";
     private string? _autoHostError;
     private string _autoHostErrorFor = "";
+    // Friends keep the invite code they already have when sharing is interrupted for a moment.
+    private (string Key, string Code, DateTime Until) _keptInvite;
     private bool _suspended;
 
     // Viewer state (loop thread).
@@ -246,6 +271,8 @@ internal sealed partial class StandaloneManager : IDisposable
     private bool _viewerNoticeRetrying;
     private string? _codeError;
     private bool _verifyBusy;
+    // Invite codes that worked, by stream, so a reconnect does not ask for them again. Never written to disk.
+    private readonly Dictionary<string, string> _viewerCodes = new(StringComparer.Ordinal);
 
     private string? _message;
     private bool _pluginActiveCached;
@@ -254,8 +281,11 @@ internal sealed partial class StandaloneManager : IDisposable
     // Overlay state (loop thread, Overlay file).
     private Process? _overlayProcess;
     private Process? _overlayStopping;
-    private string _overlayPayloadSent = "";
-    private string _overlayDesired = "";
+    private OverlayPlan _overlaySent = OverlayPlan.None;
+    private OverlayPlan _overlayDesired = OverlayPlan.None;
+    private Task _overlayWrite = Task.CompletedTask;
+    private DateTime _overlayWriteAt;
+    private int _layerSeq;
     private bool _overlayDirty = true;
     private DateTime _overlayNextStartAt = DateTime.MinValue;
 
@@ -277,19 +307,25 @@ internal sealed partial class StandaloneManager : IDisposable
             _watchMode = PrefString(prefs, "watchMode", "monitor");
             _watchMonitor = Math.Clamp(PrefInt(prefs, "watchMonitor", 1), 1, 16);
             _watchRegion = Area.FromJson(prefs["watchRegion"]);
+            RestoreWatch(prefs["watching"]);
         }
     }
 
     public void Start()
     {
         if (_loop != null) return;
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
         _signedIn = _auth.SignedIn;
         Publish();
         _loop = Task.Run(() => LoopAsync(_lifetime.Token));
     }
 
+    // Shared monitors can change size or place while a stream runs, for example when a game starts.
+    private void OnDisplayChanged(object? sender, EventArgs e) => Post(Publish);
+
     public void Dispose()
     {
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
         try { _lifetime.Cancel(); } catch { }
         Post(() => { });
         try { _loop?.Wait(2500); } catch { }
@@ -375,21 +411,34 @@ internal sealed partial class StandaloneManager : IDisposable
         if (_suspended) return;
         bool dirty = false;
 
-        // Pause markers only apply while the same lobby/stream situation continues.
+        // Pause markers only apply while the same lobby/stream situation continues. An outage does not end it.
         string hostSig = _autoHostPausedFor.Length > 0 || _autoHostError != null ? HostSignature() : "";
-        if (_autoHostPausedFor.Length > 0 && _autoHostPausedFor != hostSig) _autoHostPausedFor = "";
+        if (_lobby != null && _autoHostPausedFor.Length > 0 && _autoHostPausedFor != hostSig) _autoHostPausedFor = "";
 
-        if (_lobby == null || !_autoLobby || _pluginActiveCached)
+        if (_focus != null && now - _focusMissingSince > FocusGrace)
         {
-            _selectedOwners.Clear();
-            _preferredOwner = "";
+            _focus = null;
+            _focusMissingSince = DateTime.MaxValue;
+            dirty = true;
+            if (_viewer != null) Install.Log("Viewer paused. Discord video not found" + (_focusMissingWhy.Length > 0 ? " (" + _focusMissingWhy + ")." : "."));
         }
-        else if (_watchMode == "monitor" && _manualWatch == null)
+
+        if (_lobby != null && ChosenOwners().Any(id => Standalone.IsStreaming(_lobby, id))) _watchSeenAt = now;
+        if (!_autoLobby || _pluginActiveCached || now - _watchSeenAt > (_watchMode == "region" ? RegionWatchMemory : WatchMemory))
+            ForgetWatch();
+        else if (_lobby != null && _watchMode == "monitor" && _manualWatch == null)
         {
-            if (!_selectedOwners.Contains(_preferredOwner))
+            if (!_selectedOwners.Contains(_preferredOwner) || !Standalone.IsStreaming(_lobby, _preferredOwner))
             {
-                _preferredOwner = _selectedOwners.FirstOrDefault() ?? "";
-                _focus = null;
+                // Point at another chosen friend who is live. Otherwise keep waiting for this one.
+                string next = _selectedOwners.FirstOrDefault(id => Standalone.IsStreaming(_lobby, id))
+                    ?? (_selectedOwners.Contains(_preferredOwner) ? _preferredOwner : _selectedOwners.FirstOrDefault() ?? "");
+                if (next != _preferredOwner)
+                {
+                    _preferredOwner = next;
+                    _focus = null;
+                    dirty = true;
+                }
             }
             if (_focus != null && (_userId == null || _focus.Match(_lobby, _userId)?.UserId != _preferredOwner))
             {
@@ -397,7 +446,6 @@ internal sealed partial class StandaloneManager : IDisposable
                 dirty = true;
             }
         }
-        else if (!Standalone.IsStreaming(_lobby, _preferredOwner)) _preferredOwner = "";
         if (_autoHostError != null && _autoHostErrorFor != hostSig) { _autoHostError = null; _autoHostErrorFor = ""; }
 
         if ((now - _pluginCheckedAt).TotalMilliseconds > 3000)
@@ -408,8 +456,10 @@ internal sealed partial class StandaloneManager : IDisposable
         }
         bool pluginActive = _pluginActiveCached;
 
-        // Drop a lobby that has not refreshed for a while so stale streams are not followed.
-        if (_lobby != null && (now - _lastLobbyOkAt).TotalMilliseconds > 15000)
+        // Drop a lobby that has not refreshed for a while so stale streams are not followed. A short outage resumes
+        // the same sessions, and a live connection means the relay still vouches for this channel.
+        bool vouched = _host is { Mode: "auto", State: "connected" } || _viewer is { Auto: true, State: "watching" };
+        if (_lobby != null && !vouched && now - _lastLobbyOkAt > LobbyMemory)
         {
             _lobby = null;
             _lobbySig = "";
@@ -432,7 +482,7 @@ internal sealed partial class StandaloneManager : IDisposable
         {
             string? desiredKey = null;
             string? ownerId = null;
-            if (_autoLobby && !pluginActive && _botReady && _lobby != null && _userId != null && _autoHostPausedFor.Length == 0)
+            if (_autoLobby && !pluginActive && _lobby != null && _userId != null && _autoHostPausedFor.Length == 0)
             {
                 if (Standalone.IsStreaming(_lobby, _userId))
                 {
@@ -452,7 +502,8 @@ internal sealed partial class StandaloneManager : IDisposable
                 dirty = true;
             }
         }
-        if (_host != null && _host.NeedsCreate && now >= _host.NextCreateAt)
+        // The relay accepts each voice check once, so an automatic host waits for a fresh one.
+        if (_host != null && _host.NeedsCreate && now >= _host.NextCreateAt && (_host.Mode != "auto" || _hostGrant != null))
         {
             BeginHostCreate(_hostGen, _host);
             dirty = true;
@@ -460,7 +511,7 @@ internal sealed partial class StandaloneManager : IDisposable
 
         // ---- Automatic or manual watching ----
         LobbyStream? pick = null;
-        if (_autoLobby && !pluginActive && _botReady && _lobby != null && _userId != null && _autoWatchPausedFor.Length == 0)
+        if (_autoLobby && !pluginActive && _lobby != null && _userId != null && _autoWatchPausedFor.Length == 0)
             pick = _watchMode == "focus" ? _focus?.Match(_lobby, _userId) : Standalone.PickStream(_lobby, _userId, _preferredOwner);
 
         if (_manualWatch != null) pick = null;
@@ -472,28 +523,7 @@ internal sealed partial class StandaloneManager : IDisposable
             _nextAutoViewerAt = now;
             dirty = true;
         }
-        // When the Discord tile disappears only the host layer remains. The
-        // relay drops detached viewer tokens after 15s. Rejoin before reuse.
-        if (_viewer is { SessionId.Length: > 0 } attached)
-        {
-            if (!HasWatchArea)
-            {
-                if (attached.DetachedAt == null) Install.Log("Viewer paused. Selected Discord video no longer detected.");
-                attached.DetachedAt ??= now;
-            }
-            else if (attached.DetachedAt is DateTime since)
-            {
-                attached.DetachedAt = null;
-                if (now - since >= TimeSpan.FromSeconds(10))
-                {
-                    Install.Log("Discord video returned. Renewing detached viewer session.");
-                    StopViewerSession(attached);
-                    _nextAutoViewerAt = now;
-                    dirty = true;
-                }
-            }
-        }
-        if (_viewer != null && now >= _viewerDeadline && HasWatchArea)
+        if (_viewer != null && now >= _viewerDeadline)
             HandleViewerLost(_viewer);
         if (_manualWatch == null)
         {
@@ -509,7 +539,7 @@ internal sealed partial class StandaloneManager : IDisposable
             if (_viewer == null && pick != null && pick.Ready != false && _viewerGrant != null && HasWatchArea && now >= _nextAutoViewerAt)
             {
                 string key = VoiceKey(_lobby!, pick.UserId);
-                BeginViewerJoin(true, key, pick.UserId, pick.Name, null);
+                BeginViewerJoin(true, key, pick.UserId, pick.Name, _viewerCodes.GetValueOrDefault(key));
                 dirty = true;
             }
         }
@@ -522,7 +552,7 @@ internal sealed partial class StandaloneManager : IDisposable
             }
             if (_viewer == null && HasWatchArea && now >= _manualWatch.NextJoinAt)
             {
-                BeginViewerJoin(false, _manualWatch.Key, null, _manualWatch.Label, null);
+                BeginViewerJoin(false, _manualWatch.Key, null, _manualWatch.Label, _viewerCodes.GetValueOrDefault(_manualWatch.Key));
                 dirty = true;
             }
         }
@@ -560,7 +590,6 @@ internal sealed partial class StandaloneManager : IDisposable
             switch (key)
             {
                 case "autoLobby": _autoLobby = clone is JsonValue v && v.TryGetValue(out bool b) && b; break;
-                case "preferredOwner": _preferredOwner = clone?.ToString() ?? ""; break;
                 case "hostInviteOnly":
                     _inviteOnly = clone is JsonValue iv && iv.TryGetValue(out bool io) && io;
                     if (_host != null)
@@ -576,7 +605,7 @@ internal sealed partial class StandaloneManager : IDisposable
                 case "sharePid": _sharePid = IntOf(clone, 0); break;
                 case "shareTitle": _shareTitle = clone?.ToString() ?? ""; break;
                 case "shareRegion": _shareRegion = Area.FromJson(clone); break;
-                case "watchMode": _selectedOwners.Clear(); _preferredOwner = ""; _autoWatchPausedFor = ""; _watchMode = clone?.ToString() switch { "region" => "region", "monitor" => "monitor", _ => "focus" }; _focus = null; break;
+                case "watchMode": ForgetWatch(); _autoWatchPausedFor = ""; _watchMode = clone?.ToString() switch { "region" => "region", "monitor" => "monitor", _ => "focus" }; _focus = null; break;
                 case "watchMonitor": _focus = null; _watchMonitor = Math.Clamp(IntOf(clone, 1), 1, 16); break;
                 case "watchRegion": _watchRegion = Area.FromJson(clone); break;
                 default: return;
@@ -649,6 +678,7 @@ internal sealed partial class StandaloneManager : IDisposable
             RemoveHost(_host);
             // A manual host stopped in a live voice lobby also pauses the automatic host for that stream.
             if (sig.Length > 0) _autoHostPausedFor = sig;
+            _keptInvite = default;
         }
         if (_manualHost)
         {
@@ -692,9 +722,8 @@ internal sealed partial class StandaloneManager : IDisposable
         _codeError = null;
         _viewerNotice = null;
         _message = null;
-        _preferredOwner = "";
         _focus = null;
-        _selectedOwners.Clear();
+        ForgetWatch();
         _manualWatch = new WatchIntent { Key = key, Label = Standalone.FormatLobbyCode(key), NextJoinAt = DateTime.UtcNow };
         Publish();
     });
@@ -708,9 +737,9 @@ internal sealed partial class StandaloneManager : IDisposable
         _viewerNoticeRetrying = false;
         _codeError = null;
         _verifyBusy = false;
-        _selectedOwners.Clear();
-        _preferredOwner = "";
-        if (sig.Length > 0) _autoWatchPausedFor = sig;
+        ForgetWatch();
+        // Only Discord Focus picks streams by itself. The other modes wait for the next Watch click.
+        if (sig.Length > 0 && _watchMode == "focus") _autoWatchPausedFor = sig;
         _focus = null;
         Publish();
     });
@@ -735,6 +764,7 @@ internal sealed partial class StandaloneManager : IDisposable
         }
         if (_watchMode == "monitor") _selectedOwners.Add(next.UserId);
         _preferredOwner = next.UserId;
+        RememberWatch(next);
         _focus = null;
         _autoWatchPausedFor = "";
         _viewerNotice = null;
@@ -761,6 +791,61 @@ internal sealed partial class StandaloneManager : IDisposable
         }
         Publish();
     });
+
+    // ---------------------------------------------------------------------------------------------
+    // Watch choice
+    // ---------------------------------------------------------------------------------------------
+
+    private IEnumerable<string> ChosenOwners() =>
+        _watchMode == "monitor" ? _selectedOwners : _preferredOwner.Length > 0 ? [_preferredOwner] : [];
+
+    private void RememberWatch(LobbyStream stream)
+    {
+        _watchNames[stream.UserId] = stream.Name;
+        _watchSeenAt = DateTime.UtcNow;
+        SaveWatch();
+    }
+
+    private void ForgetWatch()
+    {
+        _selectedOwners.Clear();
+        _preferredOwner = "";
+        _watchNames.Clear();
+        SaveWatch();
+    }
+
+    /// <summary>Keeps the choice when LookHere restarts or updates. Stores account ids and the channel, no names.</summary>
+    private void SaveWatch(bool closing = false)
+    {
+        var chosen = ChosenOwners().ToArray();
+        string key = chosen.Length == 0 ? "" : _watchChannel + "|" + string.Join(",", chosen);
+        if (key == _watchSaved && (!closing || chosen.Length == 0)) return;
+        _watchSaved = key;
+        SavePref("watching", chosen.Length == 0 ? null : new JsonObject
+        {
+            ["channel"] = _watchChannel,
+            ["owners"] = new JsonArray(chosen.Select(id => (JsonNode)JsonValue.Create(id)!).ToArray()),
+            ["at"] = new DateTimeOffset(_watchSeenAt, TimeSpan.Zero).ToUnixTimeMilliseconds()
+        });
+    }
+
+    private void RestoreWatch(JsonNode? saved)
+    {
+        if (saved is not JsonObject || _watchMode == "focus"
+            || saved["at"] is not JsonValue time || !time.TryGetValue(out long at)
+            || saved["channel"] is not JsonValue place || !place.TryGetValue(out string? channel) || channel.Length == 0
+            || saved["owners"] is not JsonArray list) return;
+        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (at > now + 60000 || at < now - WatchMemory.TotalMilliseconds) return;
+        var owners = list.OfType<JsonValue>().Select(v => v.TryGetValue(out string? id) ? id : "").Where(id => id.Length > 0).ToArray();
+        if (owners.Length == 0) return;
+        // Only used if you are still in the same channel. OnLobby checks that before anything is watched.
+        _watchChannel = channel;
+        _watchSeenAt = DateTimeOffset.FromUnixTimeMilliseconds(at).UtcDateTime;
+        _preferredOwner = owners[0];
+        if (_watchMode == "monitor") _selectedOwners.UnionWith(owners);
+        _watchSaved = channel + "|" + string.Join(",", ChosenOwners());
+    }
 
     // ---------------------------------------------------------------------------------------------
     // Snapshot
@@ -828,7 +913,7 @@ internal sealed partial class StandaloneManager : IDisposable
             lobbyText = "Connecting to the relay…";
             lobbyHint = _lobbyError;
         }
-        else if (!_botReady)
+        else if (!_botReady && lobby == null)
         {
             lobbyText = "Discord bot is connecting…";
             lobbyHint = "The LookHere bot is not ready on the relay yet.";
@@ -852,10 +937,12 @@ internal sealed partial class StandaloneManager : IDisposable
                 ? "Also live here: " + string.Join(", ", otherStreams.Select(s => s.Name)) + "."
                 : "Friends in this voice channel can watch and point when they open LookHere.";
         }
+        if (lobby != null && !_botReady) lobbyHint = "The LookHere bot is reconnecting to Discord. Streams stay connected.";
+        else if (lobby != null && _lobbyError != null) lobbyHint = _lobbyError;
 
         bool plugin = _pluginActiveCached;
-        bool canAutoHost = _autoLobby && !plugin && _botReady && selfStreaming;
-        bool canAutoWatch = _autoLobby && !plugin && _botReady && otherStreams.Count > 0;
+        bool canAutoHost = _autoLobby && !plugin && selfStreaming;
+        bool canAutoWatch = _autoLobby && !plugin && otherStreams.Count > 0;
         bool hostPaused = _autoHostPausedFor.Length > 0 && _autoHostPausedFor == HostSignature();
         bool watchPaused = _autoWatchPausedFor.Length > 0;
 
@@ -875,6 +962,10 @@ internal sealed partial class StandaloneManager : IDisposable
             ?? (viewer != null ? _codeError : null)
             ?? _manualWatch?.LastError
             ?? _viewerNotice;
+
+        // Outside a voice channel there is nothing to wait for, unless the relay or its bot is what went missing.
+        bool chosenAway = _watchMode != "focus" && viewer == null && _waitingFor == null && _manualWatch == null && _signedIn
+            && ChosenOwners().Any() && (lobby != null || _lobbyError != null || !_botReady);
 
         return new StandaloneSnapshot
         {
@@ -915,6 +1006,7 @@ internal sealed partial class StandaloneManager : IDisposable
             ViewerMode = _manualWatch != null ? "manual" : (viewer?.Auto == true || _waitingFor != null ? "auto" : ""),
             WatchingName = _waitingFor?.Name ?? viewer?.StreamName ?? _manualWatch?.Label ?? "",
             SelectedOwners = _selectedOwners.ToArray(),
+            WaitingFor = chosenAway ? _watchNames.GetValueOrDefault(_preferredOwner, "your friend") : null,
             WatchingOwnerId = viewer?.OwnerId ?? _waitingFor?.UserId,
             CodeRequired = viewer?.CodeRequired ?? false,
             CanPoint = viewer?.CanPoint ?? false,

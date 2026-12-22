@@ -1,154 +1,12 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
 import { connect } from "node:net";
-import test, { type TestContext } from "node:test";
+import test from "node:test";
 import { WebSocket, WebSocketServer } from "ws";
 
 import { createDiscordIntegration, DiscordBot, verifyDiscordToken, VoiceDirectory } from "../src/discord.js";
 import { LIMITS, PALETTE } from "../src/protocol.js";
-import { createLookHereServer, type LookHereServer, type LookHereServerOptions } from "../src/server.js";
-
-interface Started {
-    relay: LookHereServer;
-    base: string;
-    wsUrl: string;
-    port: number;
-}
-
-async function startRelay(t: TestContext, options: LookHereServerOptions = {}): Promise<Started> {
-    const relay = createLookHereServer({ heartbeatMs: 10000, ...options });
-    const port = await relay.listen(0, "127.0.0.1");
-    t.after(async () => { await relay.close(); });
-    return { relay, base: `http://127.0.0.1:${port}`, wsUrl: `ws://127.0.0.1:${port}/ws`, port };
-}
-
-async function post(base: string, path: string, body: unknown, headers: Record<string, string> = {}): Promise<{ status: number; json: any; }> {
-    const res = await fetch(base + path, {
-        method: "POST",
-        headers: { "content-type": "application/json", ...headers },
-        body: typeof body === "string" ? body : JSON.stringify(body)
-    });
-    const text = await res.text();
-    let json: any = null;
-    try { json = text ? JSON.parse(text) : null; } catch { json = text; }
-    return { status: res.status, json };
-}
-
-function discoveryKey(): string {
-    return randomBytes(18).toString("base64url");
-}
-
-interface Waiter {
-    predicate: (msg: any) => boolean;
-    resolve: (msg: any) => void;
-    reject: (err: Error) => void;
-    timer: NodeJS.Timeout;
-    where: string;
-}
-
-class Client {
-    readonly ws: WebSocket;
-    ready: any = null;
-    closeInfo: { code: number; reason: string; } | null = null;
-    private readonly queue: any[] = [];
-    private readonly waiters: Waiter[] = [];
-    private readonly all: any[] = [];
-
-    private constructor(ws: WebSocket) {
-        this.ws = ws;
-        ws.on("message", raw => {
-            const msg = JSON.parse(raw.toString());
-            this.all.push(msg);
-            const index = this.waiters.findIndex(w => w.predicate(msg));
-            if (index >= 0) {
-                const [waiter] = this.waiters.splice(index, 1);
-                if (waiter) {
-                    clearTimeout(waiter.timer);
-                    waiter.resolve(msg);
-                }
-            } else {
-                this.queue.push(msg);
-            }
-        });
-        ws.on("close", (code, reason) => {
-            this.closeInfo = { code, reason: reason.toString() };
-            for (const waiter of this.waiters.splice(0)) {
-                clearTimeout(waiter.timer);
-                waiter.reject(new Error(`socket closed before matching message: ${code} ${reason.toString()}`));
-            }
-        });
-    }
-
-    static async open(url: string): Promise<Client> {
-        const ws = new WebSocket(url);
-        const client = new Client(ws);
-        await new Promise<void>((resolve, reject) => {
-            ws.once("open", () => resolve());
-            ws.once("error", reject);
-        });
-        return client;
-    }
-
-    static async authed(url: string, auth: Record<string, unknown>): Promise<Client> {
-        const client = await Client.open(url);
-        client.send({ t: "auth", ...auth });
-        client.ready = await client.waitFor("ready");
-        return client;
-    }
-
-    send(message: Record<string, unknown>): void {
-        this.ws.send(JSON.stringify(message));
-    }
-
-    waitFor<T = any>(predicate: string | ((msg: any) => boolean), timeoutMs = 1500): Promise<T> {
-        const fn = typeof predicate === "string" ? (m: any) => m.t === predicate : predicate;
-        const index = this.queue.findIndex(fn);
-        if (index >= 0) {
-            const [msg] = this.queue.splice(index, 1);
-            return Promise.resolve(msg);
-        }
-        if (this.closeInfo) return Promise.reject(new Error(`socket already closed: ${this.closeInfo.code}`));
-        const where = new Error().stack ?? "";
-        return new Promise<T>((resolve, reject) => {
-            const timer = setTimeout(() => {
-                const i = this.waiters.findIndex(w => w.timer === timer);
-                if (i >= 0) this.waiters.splice(i, 1);
-                reject(new Error(`timed out waiting for websocket message; queued=${JSON.stringify(this.queue)}\n${where}`));
-            }, timeoutMs);
-            this.waiters.push({ predicate: fn, resolve, reject, timer, where });
-        });
-    }
-
-    async expectNo(predicate: string | ((msg: any) => boolean), waitMs = 120): Promise<void> {
-        const fn = typeof predicate === "string" ? (m: any) => m.t === predicate : predicate;
-        await new Promise(resolve => setTimeout(resolve, waitMs));
-        assert.equal(this.queue.some(fn), false, `unexpected message in queue: ${JSON.stringify(this.queue)}`);
-    }
-
-    received(predicate: string | ((msg: any) => boolean)): boolean {
-        const fn = typeof predicate === "string" ? (m: any) => m.t === predicate : predicate;
-        return this.all.some(fn);
-    }
-
-    async waitClosed(timeoutMs = 1500): Promise<{ code: number; reason: string; }> {
-        if (this.closeInfo) return this.closeInfo;
-        return new Promise((resolve, reject) => {
-            const timer = setTimeout(() => reject(new Error("timed out waiting for close")), timeoutMs);
-            this.ws.once("close", (code, reason) => {
-                clearTimeout(timer);
-                resolve({ code, reason: reason.toString() });
-            });
-        });
-    }
-
-    close(): void {
-        if (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING) this.ws.close();
-    }
-
-    terminate(): void {
-        this.ws.terminate();
-    }
-}
+import { createLookHereServer } from "../src/server.js";
+import { Client, discoveryKey, post, startRelay } from "./helpers.js";
 
 test("health and service endpoints are UptimeRobot compatible", async t => {
     const { relay, base } = await startRelay(t);
@@ -159,7 +17,7 @@ test("health and service endpoints are UptimeRobot compatible", async t => {
     const body = await health.json();
     assert.equal(body.status, "ok");
     assert.equal(body.service, "lookhere-relay");
-    assert.equal(body.version, "0.6.2");
+    assert.equal(body.version, "0.6.8");
     assert.equal(body.sessions, 0);
     assert.equal(body.connections, 0);
 
@@ -519,7 +377,7 @@ test("closes flooding sockets with the rate limit code", async t => {
     const joined = await post(base, "/api/sessions/join", { discoveryKey: key, name: "Flood" });
     const viewer = await Client.authed(wsUrl, { role: "viewer", sessionId: joined.json.sessionId, token: joined.json.viewerToken });
 
-    for (let i = 0; i < 100; i++) viewer.send({ t: "ping", x: 0.5, y: 0.5 });
+    for (let i = 0; i < 1000; i++) viewer.send({ t: "ping", x: 0.5, y: 0.5 });
     const closed = await viewer.waitClosed(1500);
     assert.equal(closed.code, 4002);
     host.close();
@@ -845,7 +703,7 @@ test("Discord endpoints stay off and safe without configuration", async t => {
     assert.deepEqual(lobby.json, { configured: false, botReady: false, lobby: null });
     const root = await (await fetch(`${base}/`)).json();
     assert.equal(root.discord, false);
-    assert.equal(root.version, "0.6.2");
+    assert.equal(root.version, "0.6.8");
 });
 
 test("Discord lobby matches users with a verified OAuth token", async t => {
@@ -992,7 +850,7 @@ test("voice grants are role-bound and single use, channel moves revoke sockets, 
             { user_id: "viewer", channel_id: "chan1" }, { user_id: "other", channel_id: "chan2" }] } });
     let online = true;
     let change = () => {};
-    const { base, wsUrl } = await startRelay(t, { discord: {
+    const { base, wsUrl } = await startRelay(t, { botGraceMs: 0, discord: {
         configured: true, clientId: "12345678", botReady: () => online,
         verifyUser: async token => ({ id: token.split(".")[0]!, username: "Sam", handle: "handle_" + token.split(".")[0] }),
         nicknameFor: (guild, id) => directory.nicknameFor(guild, id),

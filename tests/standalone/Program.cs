@@ -2,12 +2,14 @@ using LookHere;
 
 // This project links the real launcher state machine to a loopback-only relay.
 if (args is ["--overlay"]) return LookHereOverlay.Program.Main();
-var root = Directory.CreateTempSubdirectory("LookHere-lobby-test-").FullName;
+// scripts/test-recovery.mjs keeps the folder, so a restarted app finds its settings.
+var root = args is [_, "--drive", _] ? args[2] : Directory.CreateTempSubdirectory("LookHere-lobby-test-").FullName;
 Environment.SetEnvironmentVariable("LOCALAPPDATA", root);
 Environment.SetEnvironmentVariable("APPDATA", Path.Combine(root, "Roaming"));
 Environment.SetEnvironmentVariable("VENCORD_USER_DATA_DIR", null);
 if (Install.Local != root) throw new Exception("Test isolation failed");
 Directory.CreateDirectory(Install.Root);
+if (args is [_, "--drive", _]) return await Driver.Run(args[0]);
 try
 {
     new DiscordAuth().SaveToken(new DiscordToken(args[0].PadRight(32, 'x'), null,

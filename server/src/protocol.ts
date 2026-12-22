@@ -1,5 +1,5 @@
 export const PROTOCOL_VERSION = 1;
-export const SERVICE_VERSION = "0.6.2";
+export const SERVICE_VERSION = "0.6.8";
 
 export const ACCESS_MODES = ["open", "code", "locked"] as const;
 export type AccessMode = typeof ACCESS_MODES[number];
@@ -42,6 +42,10 @@ export const LIMITS = {
     authTimeoutMs: 5000,
     hostGraceMs: 20000,
     viewerGraceMs: 15000,
+    /** How long streams keep running while the Discord bot reconnects and voice membership cannot be checked. */
+    botGraceMs: 60000,
+    /** How long a silent host connection gets to answer before its owner may start a new session. */
+    hostProbeMs: 3000,
     sessionMaxAgeMs: 12 * 60 * 60 * 1000,
     failedCodeLimit: 10,
     failedCodeWindowMs: 5 * 60 * 1000

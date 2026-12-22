@@ -54,6 +54,10 @@ export interface DiscordDirectory {
     verifyUser(token: string): Promise<DiscordUser | null>;
     lobbyFor(userId: string): LobbyInfo | null;
     nicknameFor?(guildId: string, userId: string): string | undefined;
+    /** False while Discord has not re-sent a server's voice states, so a missing member proves nothing. */
+    guildReady?(guildId: string): boolean;
+    /** True shortly after a new bot login or a server outage, while voice states are still arriving. */
+    syncing?(): boolean;
     onChange?(callback: () => void): void;
     close(): Promise<void>;
 }
@@ -79,6 +83,7 @@ interface GuildRecord {
 
 export const GATEWAY_INTENTS = (1 << 0) | (1 << 7); // GUILDS | GUILD_VOICE_STATES
 export const GATEWAY_URL = "wss://gateway.discord.gg/?v=10&encoding=json";
+const SYNC_WINDOW_MS = 30000;
 
 function memberName(member: any): string | null {
     if (!member || typeof member !== "object") return null;
@@ -93,8 +98,24 @@ function memberName(member: any): string | null {
 /** In-memory cache of guild voice states, fed only by gateway events. */
 export class VoiceDirectory {
     private readonly guilds = new Map<string, GuildRecord>();
+    /** Servers the bot belongs to whose voice states are not known right now, and since when. */
+    private readonly pending = new Map<string, number>();
 
-    clear(): void { this.guilds.clear(); }
+    /** Starts over after a new bot login. Discord lists the servers first and sends each one afterwards. */
+    reset(guilds?: unknown): void {
+        this.guilds.clear();
+        this.pending.clear();
+        if (!Array.isArray(guilds)) return;
+        for (const guild of guilds) if (typeof guild?.id === "string") this.pending.set(guild.id, Date.now());
+    }
+
+    isCurrent(guildId: string): boolean { return !this.pending.has(guildId); }
+
+    syncing(now = Date.now()): boolean {
+        // A server can stay unavailable for hours. Only recent gaps count as still arriving.
+        for (const since of this.pending.values()) if (now - since < SYNC_WINDOW_MS) return true;
+        return false;
+    }
 
     guild(guildId: string): GuildRecord | undefined {
         return this.guilds.get(guildId);
@@ -114,7 +135,11 @@ export class VoiceDirectory {
                 return;
             }
             case "GUILD_DELETE": {
-                this.guilds.delete(String(d.id));
+                // "unavailable" is a Discord outage. Without it the bot was removed from the server.
+                const id = String(d.id);
+                this.guilds.delete(id);
+                if (d.unavailable === true) this.pending.set(id, Date.now());
+                else this.pending.delete(id);
                 return;
             }
             case "CHANNEL_CREATE":
@@ -141,6 +166,11 @@ export class VoiceDirectory {
     private upsertGuild(d: any): void {
         const id = String(d.id ?? "");
         if (!id) return;
+        if (d.unavailable === true) {
+            if (!this.pending.has(id)) this.pending.set(id, Date.now());
+            return;
+        }
+        this.pending.delete(id);
         const guild: GuildRecord = {
             id,
             name: typeof d.name === "string" ? d.name : null,
@@ -395,7 +425,7 @@ export class DiscordBot {
                     if (msg.t === "READY" || msg.t === "RESUMED") {
                         clearTimeout(this.helloTimer);
                         if (msg.t === "READY") {
-                            this.directory.clear();
+                            this.directory.reset(msg.d?.guilds);
                             this.sessionId = msg.d?.session_id ?? null;
                             const url = msg.d?.resume_gateway_url;
                             this.resumeUrl = typeof url === "string" && /^wss:\/\/[a-z0-9.-]+\.discord\.gg\/?$/i.test(url)
@@ -403,7 +433,8 @@ export class DiscordBot {
                         }
                         this.ready = true;
                         this.attempts = 0;
-                        this.log("discord gateway ready");
+                        this.log(msg.t === "READY" ? "discord gateway ready" : "discord gateway resumed");
+                        this.options.changed?.();
                     } else {
                         this.directory.apply({ t: msg.t, d: msg.d });
                         if (this.ready && /^(VOICE_STATE_UPDATE|GUILD_CREATE|GUILD_DELETE|CHANNEL_DELETE)$/.test(msg.t)) this.options.changed?.();
@@ -460,12 +491,18 @@ export async function verifyDiscordToken(
     }
 }
 
+/** How long a successful sign-in check stands in while Discord cannot answer. */
+const TRUST_MS = 10 * 60 * 1000;
+const VERIFY_PATIENCE_MS = 2000;
+
 export interface DiscordIntegrationOptions {
     botToken?: string;
     clientId?: string;
     log?: (line: string) => void;
     /** Test hook: replaces the real network token check. */
     verify?: (token: string) => Promise<DiscordUser | null>;
+    /** Test hook: replaces the real gateway address. */
+    gatewayUrl?: string;
 }
 
 /** Wires the bot (server-side token) and OAuth user verification into one directory. */
@@ -474,22 +511,51 @@ export function createDiscordIntegration(options: DiscordIntegrationOptions = {}
     const clientId = options.clientId?.trim() || "";
     const configured = /^[0-9]{5,32}$/.test(clientId) && botToken.length >= 20;
     let changed: (() => void) | undefined;
-    const bot = configured ? new DiscordBot({ token: botToken, log: options.log, changed: () => changed?.() }) : null;
+    const bot = configured ? new DiscordBot({ token: botToken, gatewayUrl: options.gatewayUrl, log: options.log, changed: () => changed?.() }) : null;
     const verify = options.verify ?? ((token: string) => verifyDiscordToken(token, clientId));
-    const cache = new Map<string, { user: DiscordUser; expires: number; }>();
+    const cache = new Map<string, { user: DiscordUser; recheckAt: number; trustedUntil: number; }>();
+    const checks = new Map<string, Promise<DiscordUser | null>>();
+
+    function check(key: string, token: string): Promise<DiscordUser | null> {
+        const running = checks.get(key);
+        if (running) return running;
+        const started = verify(token).then(user => {
+            cache.delete(key);
+            if (user) {
+                const now = Date.now();
+                const limit = user.expires ?? Infinity;
+                if (cache.size >= 200) cache.delete(cache.keys().next().value!);
+                cache.set(key, { user, recheckAt: Math.min(now + 60000, limit), trustedUntil: Math.min(now + TRUST_MS, limit) });
+            }
+            return user;
+        }).catch(error => {
+            const known = cache.get(key);
+            if (known) known.recheckAt = Math.min(Date.now() + 15000, known.trustedUntil);
+            throw error;
+        }).finally(() => checks.delete(key));
+        checks.set(key, started);
+        return started;
+    }
 
     async function verifyUser(token: string): Promise<DiscordUser | null> {
         // Avoid asking Discord on every 5-second lobby poll. The cache key is a hash; the raw token is never stored.
         const key = createHash("sha256").update(token).digest("base64url");
         const now = Date.now();
         const hit = cache.get(key);
-        if (hit && hit.expires > now) return hit.user;
-        const user = await verify(token);
-        if (user) {
-            if (cache.size >= 200) cache.delete(cache.keys().next().value!);
-            cache.set(key, { user, expires: Math.min(now + 60000, user.expires ?? Infinity) });
+        if (hit && hit.recheckAt > now) return hit.user;
+        const checking = check(key, token);
+        if (!hit || hit.trustedUntil <= now) return checking;
+        // Discord can be slow or down for a while. A check from the last few minutes keeps people connected
+        // meanwhile. When Discord does answer, a rejected token still ends access at once.
+        let timer: NodeJS.Timeout | undefined;
+        const late = new Promise<DiscordUser>(resolve => { timer = setTimeout(() => resolve(hit.user), VERIFY_PATIENCE_MS); });
+        try {
+            return await Promise.race([checking, late]);
+        } catch {
+            return hit.user;
+        } finally {
+            clearTimeout(timer);
         }
-        return user;
     }
 
     return {
@@ -500,6 +566,8 @@ export function createDiscordIntegration(options: DiscordIntegrationOptions = {}
         // Never serve cached voice states while the gateway is down.
         nicknameFor: (guildId, userId) => bot?.directory.nicknameFor(guildId, userId),
         lobbyFor: (userId: string) => (configured && bot && bot.isReady ? bot.directory.lobbyFor(userId) : null),
+        guildReady: guildId => bot?.isReady === true && bot.directory.isCurrent(guildId),
+        syncing: () => bot?.isReady === true && bot.directory.syncing(),
         onChange: callback => { changed = callback; },
         start: () => bot?.start(),
         close: async () => { bot?.close(); }

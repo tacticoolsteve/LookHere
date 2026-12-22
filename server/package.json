@@ -1,6 +1,6 @@
 {
   "name": "lookhere-relay",
-  "version": "0.6.2",
+  "version": "0.6.8",
   "private": true,
   "description": "LookHere WebSocket relay for Discord screen-share pointers",
   "license": "MIT",

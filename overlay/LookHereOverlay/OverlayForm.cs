@@ -22,7 +22,7 @@ internal sealed class OverlayForm : Form
     /// <summary>Reads stdin to detect a closed parent. The multi-layer launcher disables this and watches once itself.</summary>
     internal bool WatchStdin = true;
 
-    private readonly StartupPayload _payload;
+    private StartupPayload _payload;
     private readonly CancellationTokenSource _cts = new();
     private readonly Dictionary<string, ViewerInfo> _viewers = new(StringComparer.Ordinal);
     private readonly Dictionary<string, PointerState> _pointers = new(StringComparer.Ordinal);
@@ -41,9 +41,19 @@ internal sealed class OverlayForm : Form
     private bool _started;
     private volatile bool _exitRequested;
     private int _layerFailures;
-    private static void HostStatus(string status)
+    private bool _idle = true;
+    internal int Layer => _payload.Layer;
+    private void HostStatus(string status) => StatusPipe.Write(Layer, status);
+
+    /// <summary>Takes a new share area or new options without dropping the relay connection.</summary>
+    internal void Apply(StartupPayload next)
     {
-        try { Console.Out.WriteLine(status); } catch (IOException) { }
+        _payload = next;
+        _window = (nint)next.Hwnd;
+        _geometryTimer.Stop();
+        _bounds = ComputeTargetBounds();
+        if (!next.Drawing) _drawing.Clear();
+        Draw();
     }
 
     public OverlayForm(StartupPayload payload)
@@ -94,9 +104,7 @@ internal sealed class OverlayForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        // WinForms' TopMost setter can activate a newly created handle on the same UI thread.
-        NativeMethods.SetWindowPos(Handle, NativeMethods.HWND_TOPMOST, 0, 0, 0, 0,
-            NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOOWNERZORDER);
+        NativeMethods.RaiseTopmost(Handle);
         _bounds = ComputeTargetBounds();
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041) && !CaptureArea.SetWindowDisplayAffinity(Handle, 0x11))
             Log("Windows capture exclusion unavailable.");
@@ -639,6 +647,9 @@ internal sealed class OverlayForm : Form
         if (!IsHandleCreated) return;
         _drawing.Prune(_clock.ElapsedMilliseconds);
         bool idle = _pointers.Count == 0 && _pings.Count == 0 && !_drawing.Any;
+        // Another always-on-top window can have covered this one since somebody last pointed.
+        if (_idle && !idle) NativeMethods.RaiseTopmost(Handle);
+        _idle = idle;
         if (idle) _geometryTimer.Stop();
         else if (!_geometryTimer.Enabled)
         {

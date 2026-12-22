@@ -1,8 +1,16 @@
 global using System.Drawing;
 using LookHere;
 using LookHereOverlay;
+using System.Net;
+using System.Net.Http;
 using System.Windows.Forms;
 using System.Runtime.InteropServices;
+
+sealed class FakeDiscord : HttpMessageHandler
+{
+    public Func<HttpResponseMessage> Answer = () => throw new HttpRequestException("offline");
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) => Task.FromResult(Answer());
+}
 
 static class Test
 {
@@ -54,7 +62,7 @@ static class Test
         var release = Release.Parse(File.ReadAllBytes("release/assets/manifest.json"));
         var appBytes = File.ReadAllBytes("release/bundle/LookHere.exe");
         Updates.Verify(appBytes, release.Components["launcher"].Sha256);
-        Assert(Updates.Names.Count == 1 && release.Version == "0.6.7"
+        Assert(Updates.Names.Count == 1 && release.Version == "0.6.8"
             && Directory.GetFiles("release/bundle").Length == 1, "one app, no plugin or separate overlay");
         appBytes[0] ^= 1;
         try { Updates.Verify(appBytes, release.Components["launcher"].Sha256); throw new Exception("Bad hash accepted"); }
@@ -147,6 +155,37 @@ static class Test
         Assert(new DiscordAuth(tokenFile).LoadToken() == token, "Discord token DPAPI round trip");
         auth.SignOut();
         Assert(!File.Exists(tokenFile) && new DiscordAuth(tokenFile).LoadToken() == null, "Discord sign out removes the stored token");
+        var discord = new FakeDiscord();
+        auth.SaveToken(token);
+        auth = new DiscordAuth(tokenFile, discord);
+        using (File.Open(tokenFile, FileMode.Open, FileAccess.Read, FileShare.None)) Assert(!auth.SignedIn, "sign-in file is busy");
+        Assert(auth.LoadToken() == token, "a busy sign-in file is read again later");
+        string? Renew()
+        {
+            try { return auth.RefreshAsync(token.ClientId, default).GetAwaiter().GetResult(); }
+            catch (RelayException ex) when (ex.Status == 503) { return "later"; }
+        }
+        HttpResponseMessage Reply(HttpStatusCode status, string body = "") => new(status) { Content = new StringContent(body) };
+        string renewed = new('n', 40), answer = JsonSerializer.Serialize(new { access_token = renewed, refresh_token = new string('m', 40), expires_in = 3600 });
+        foreach (var hiccup in new Func<HttpResponseMessage>[] { () => throw new HttpRequestException("offline"), () => Reply(HttpStatusCode.Forbidden),
+            () => Reply(HttpStatusCode.BadGateway), () => Reply(HttpStatusCode.TooManyRequests), () => Reply(HttpStatusCode.OK, "<html>"), () => Reply(HttpStatusCode.OK, "{}") })
+        {
+            discord.Answer = hiccup;
+            if (Renew() != "later" || auth.LoadToken() != token || !File.Exists(tokenFile)) throw new Exception("A hiccup at Discord ended the sign-in");
+        }
+        Assert(true, "hiccups at Discord never end the sign-in");
+        discord.Answer = () => Reply(HttpStatusCode.OK, answer);
+        using (File.Open(tokenFile, FileMode.Open, FileAccess.Read, FileShare.None))
+            Assert(Renew() == renewed && auth.LoadToken()?.AccessToken == renewed, "a renewed sign-in works even if it cannot be stored");
+        Assert(Renew() == renewed && new DiscordAuth(tokenFile).LoadToken()?.AccessToken == renewed, "a renewed sign-in is stored");
+        discord.Answer = () => Reply(HttpStatusCode.BadRequest, "{\"error\":\"invalid_grant\"}");
+        Assert(Renew() == null && !auth.SignedIn && !File.Exists(tokenFile), "a refusal from Discord ends the sign-in");
+        var damaged = Path.Combine(temp, "settings.json");
+        File.WriteAllText(damaged, "{\"autoLobby\": tr");
+        Assert(Install.LoadOrReset(damaged).Count == 0 && File.Exists(damaged + ".damaged") && !File.Exists(damaged)
+            && Install.LoadOrReset(damaged).Count == 0, "damaged settings are set aside");
+        File.WriteAllText(damaged, "{\"autoLobby\":false}");
+        Assert(Install.LoadOrReset(damaged)["autoLobby"]!.GetValue<bool>() == false, "intact settings load");
         var lobbyInfo = RelayApi.ParseLobby(JsonNode.Parse("""{"guildId":"g1","guildName":"Guild","channelId":"c1","channelName":"Voice","members":[{"id":"u1","name":"Ana","streaming":true},{"id":"u2","name":"Ben","streaming":false}],"streams":[{"userId":"u1","name":"Ana"}]}"""));
         Assert(lobbyInfo != null && Standalone.LobbyLabel(lobbyInfo) == "Guild / Voice" && Standalone.IsStreaming(lobbyInfo, "u1") && !Standalone.IsStreaming(lobbyInfo, "u2")
             && Standalone.PickStream(lobbyInfo, "u2", "u1")?.UserId == "u1" && Standalone.PickStream(lobbyInfo, "u1", null) == null
@@ -191,6 +230,13 @@ static class Test
         Assert(bothPayload.HasHost && bothPayload.Viewer != null && bothPayload.Region == new Rectangle(0, 0, 2560, 1440)
             && bothPayload.Viewer.Area == new Rectangle(0, 0, 1280, 720) && bothPayload.Viewer.WsUrl == Relay.WebSocketUrl
             && bothPayload.Scale == 1.25f && bothPayload.Dot && !bothPayload.ShowNames, "host and viewer overlay payload together");
+        var layered = StartupPayload.Parse(JsonSerializer.Serialize(new
+        {
+            wsUrl = Relay.WebSocketUrl, layer = 3, sessionId = "session12345", overlayToken = new string('o', 30),
+            viewer = new { layer = 4, paused = true, sessionId = "session67890", viewerToken = new string('w', 30), area = new { x = 0, y = 0, width = 1280, height = 720 } }
+        }));
+        Assert(layered.Layer == 3 && layered.Viewer is { Layer: 4, Paused: true } && bothPayload.Layer == 0
+            && bothPayload.Viewer is { Layer: 0, Paused: false }, "overlay layers and pausing reach the payload");
         bool missingAreaRejected = false;
         try { StartupPayload.Parse("""{"wsUrl":"wss://lookhere-relay.onrender.com/ws","viewer":{"sessionId":"session12345","viewerToken":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"}}"""); }
         catch (FormatException) { missingAreaRejected = true; }
@@ -210,10 +256,10 @@ static class Test
             && Standalone.InstructionText(null, false) == "Hold Left Shift To Point · Middle Click To Ping", "drawing instruction text reflects the hotkey and setting");
         Assert(UpdateCard.For(false, false, null) == new UpdateCardContent("Check For Updates", null, true, false)
             && UpdateCard.For(true, false, null) == new UpdateCardContent("Checking For Updates...", null, false, false)
-            && UpdateCard.For(true, true, "0.6.7") == new UpdateCardContent("Checking For Updates...", null, false, false)
-            && UpdateCard.For(false, true, "0.6.7") == new UpdateCardContent("Update Now", "v0.6.7", false, true)
+            && UpdateCard.For(true, true, "0.6.8") == new UpdateCardContent("Checking For Updates...", null, false, false)
+            && UpdateCard.For(false, true, "0.6.8") == new UpdateCardContent("Update Now", "v0.6.8", false, true)
             && UpdateCard.For(false, true, null) == new UpdateCardContent("Check For Updates", null, true, false)
-            && UpdateCard.For(false, false, "0.6.7") == new UpdateCardContent("Check For Updates", null, true, false), "update card states");
+            && UpdateCard.For(false, false, "0.6.8") == new UpdateCardContent("Check For Updates", null, true, false), "update card states");
         var trails = new DrawingState();
         var trailColor = Color.FromArgb(0x25, 0xD9, 0xBE);
         trails.Add("a:1", "a", trailColor, 0.25, 0.5, 1000);

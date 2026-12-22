@@ -177,7 +177,7 @@ public partial class MainWindow
         sPluginNote = Label("", 13, "dim");
         sPluginNote.Margin = new Thickness(0, 2, 0, 0);
         box.Children.Add(sPluginNote);
-        sDisconnectButton = ActionButton("Disconnect Old Integration", () => RunWork(() => Task.Run(() =>
+        sDisconnectButton = ActionButton("Disconnect Old Integration", () => RunWork(() => Task.Run<string?>(() =>
         {
             Install.Uninstall();
             return "Old integration removed. You can reopen Discord.";

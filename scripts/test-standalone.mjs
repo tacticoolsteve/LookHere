@@ -61,6 +61,58 @@ try {
     child.stdin.end();
     assert.equal((await exited)[0], 0);
     console.log("PASS simultaneous host and viewer overlay, status pipe, disconnect");
+
+    // Later lines update the running overlay. A layer keeps its connection for as long as its number stays the same.
+    const own = await host("ABCDEFGHJKLMNPQT");
+    const friends = [];
+    for (const key of ["ABCDEFGHJKLMNPQU", "ABCDEFGHJKLMNPQV"]) {
+        await host(key);
+        friends.push({ socket: sockets.at(-1), key });
+    }
+    const watch = async ({ key }, layer) => {
+        const joined = await post("/join", key);
+        return { layer, sessionId: joined.sessionId, viewerToken: joined.viewerToken, area };
+    };
+    const heard = [];
+    child = spawn("desktop/bin/Debug/net10.0-windows/LookHere.exe", ["--overlay"],
+        { windowsHide: true, stdio: ["pipe", "pipe", "inherit"] });
+    createInterface({ input: child.stdout }).on("line", line => heard.push(line));
+    const show = payload => child.stdin.write(JSON.stringify({ wsUrl, ...payload }) + "\n");
+    async function hears(check, what) {
+        const deadline = Date.now() + 8000;
+        while (!heard.some(check)) {
+            assert.ok(Date.now() < deadline, what + "; heard " + JSON.stringify(heard));
+            await delay(20);
+        }
+        await delay(300);
+        heard.length = 0;
+    }
+    const sharing = { layer: 1, ...own, region: area }, first = await watch(friends[0], 2);
+    show({ ...sharing, viewer: first });
+    await hears((line, _, all) => all.includes("1 host-ready") && all.some(l => l.startsWith('2 {"t":"ready"')), "both layers connect");
+    const connections = relay.connectionCount();
+    const moved = { x: 40, y: 30, width: 640, height: 360 };
+    show({ ...sharing, region: moved, scale: 1.5, drawing: false, viewer: { ...first, area: moved, paused: true } });
+    child.stdin.write("not json\n");
+    show({ ...sharing, viewer: first });
+    await delay(600);
+    assert.deepEqual(heard, [], "moving, pausing and options keep both connections");
+    assert.equal(relay.connectionCount(), connections);
+
+    friends[0].socket.send(JSON.stringify({ t: "end" }));
+    await hears(line => line.startsWith('2 {"t":"end"'), "the friend's stream ends");
+    show({ ...sharing, viewer: first });
+    await delay(400);
+    assert.deepEqual(heard, [], "an ended layer does not come back");
+    show({ ...sharing, viewer: await watch(friends[1], 3) });
+    await hears(line => line.startsWith('3 {"t":"ready"'), "the next stream connects");
+    show(sharing);
+    await delay(400);
+    assert.deepEqual(heard, [], "your own sharing never reconnected");
+    const closed = once(child, "exit", { signal: AbortSignal.timeout(5000) });
+    child.stdin.end();
+    assert.equal((await closed)[0], 0);
+    console.log("PASS overlay updates in place, layers come and go independently");
 } finally {
     child?.kill();
     for (const ws of sockets) ws.close();

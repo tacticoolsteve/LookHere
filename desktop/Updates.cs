@@ -101,14 +101,18 @@ static class Updates
         return bytes;
     }
 
-    public static async Task Apply(Release release, Action<double> report)
+    /// <summary>Downloads and verifies the new version. Nothing on disk changes yet.</summary>
+    public static async Task<byte[]> Fetch(Release release, Action<double> report)
     {
         var item = release.Components["launcher"];
         if (item.Protocol != 1 || item.Version != release.Version ||
             Version.Parse(item.MinLauncher) > Version.Parse(Install.VersionOf("launcher")!) || !Newer("launcher", item))
             throw new InvalidDataException("No compatible newer version of LookHere.");
-        BeginSwap(await Download(item, report), item);
+        return await Download(item, report);
     }
+
+    /// <summary>Stages the verified download. A helper swaps it in as soon as this process has exited.</summary>
+    public static void Apply(Release release, byte[] bytes) => BeginSwap(bytes, release.Components["launcher"]);
 
     static string Stage => Path.Combine(Install.App, "LookHere.next");
     static string Helper => Path.Combine(Install.App, "LookHereUpdater.exe");

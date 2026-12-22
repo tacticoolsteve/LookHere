@@ -1,8 +1,8 @@
 {
   "name": "lookhere",
-  "version": "0.6.7",
+  "version": "0.6.8",
   "private": true,
-  "description": "LookHere 0.6.7 - Stop explaining. Start pointing. A standalone Windows companion for Discord streams, with an integrated pointer overlay.",
+  "description": "LookHere 0.6.8 - Stop explaining. Start pointing. A standalone Windows companion for Discord streams, with an integrated pointer overlay.",
   "license": "MIT",
   "type": "module",
   "engines": {
@@ -12,7 +12,7 @@
     "build:overlay": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-overlay.ps1",
     "test:server": "npm --prefix server test",
     "test": "npm run test:server",
-    "test:standalone": "npm --prefix server run build && dotnet build desktop && node scripts/test-standalone.mjs && dotnet build tests/standalone && node scripts/test-lobbies.mjs",
+    "test:standalone": "npm --prefix server run build && dotnet build desktop && node scripts/test-standalone.mjs && dotnet build tests/standalone && node scripts/test-lobbies.mjs && node scripts/test-recovery.mjs",
     "test:windows": "dotnet run --project tests/windows",
     "package": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1",
     "build": "dotnet build desktop"

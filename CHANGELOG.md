@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.8
+
+- LookHere remembers which friends you watch when the relay, the Discord bot, your internet or their stream is interrupted, and when LookHere restarts. You can point again without clicking Watch. The choice ends when you stop watching, change voice channels or none of them has streamed for 30 minutes, or two minutes with Custom Region.
+- Sharing and watching stay connected while the Discord bot reconnects. This used to disconnect everyone in the call.
+- Moving, resizing or hiding the Discord video, changing options and switching streams no longer restart the overlay, so pointers in the other direction keep working. A briefly undetected video no longer interrupts pointing.
+- Invite codes survive interruptions, for you and for friends who already entered one.
+- After a crash or a lost connection, LookHere takes your stream back within seconds. The old connection could block it for more than a minute.
+- Stop Sharing stays in effect after a connection loss.
+- Finding the Discord video takes much less work for Discord.
+- Automatic updates wait until you finish sharing and watching.
+- A temporary error at Discord no longer signs you out. LookHere starts with default settings if its settings file is damaged.
+
 ## 0.6.7
 
 - LookHere now renews viewer access after a stream disappears and returns. Switching streams and reconnecting request fresh access. Joining by lobby code in Whole Monitor mode keeps the selected video even when automatic voice discovery is on. Stream status distinguishes waiting for a host from refreshing access.

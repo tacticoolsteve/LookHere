@@ -163,9 +163,16 @@ public partial class MainWindow
                     "reconnecting" => (manual ? "Looking for lobby " : "Reconnecting to ") + name + "…",
                     _ => "Watching " + name
                 };
-                watchError = s.ViewerError ?? "";
+                watchError = s.ViewerError ?? (s.ViewerStatus == "focus" && s.WatchMode != "region"
+                    ? "Discord must be the active window and set to English. For other layouts, choose Custom Region." : "");
                 showStop = true;
                 showRetry = true;
+            }
+            else if (s.WaitingFor != null)
+            {
+                watchText = s.InLobby ? "Waiting for " + s.WaitingFor + " to stream again…"
+                    : "Reconnecting. Still set to watch " + s.WaitingFor + ".";
+                showStop = true;
             }
             else if (s.OtherStreams.Count > 0 && s.AutoWatchPaused)
             {

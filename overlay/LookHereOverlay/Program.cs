@@ -1,68 +1,108 @@
+using System.Text.Json;
 using System.Windows.Forms;
 
 namespace LookHereOverlay;
 
+/// <summary>
+/// Holds the host and viewer layers. Each keeps its own relay connection for as long as its session lasts.
+/// Later payload lines move, restyle, add or remove layers without touching the other one.
+/// </summary>
 internal sealed class OverlayContext : ApplicationContext
 {
-    private readonly Form[] _forms;
-    private int _closed;
+    // Updates arrive through this window handle, also while no layer is open.
+    private readonly Control _ui = new();
+    private OverlayForm? _host;
+    private ViewerOverlayForm? _viewer;
+    private int _endedViewer;
 
-    public OverlayContext(Form[] forms)
+    public void Start(StartupPayload payload)
     {
-        _forms = forms;
-        foreach (var form in forms)
+        _ = _ui.Handle;
+        Show(payload);
+        new Thread(ReadUpdates) { IsBackground = true, Name = "LookHereOverlayStdin" }.Start();
+    }
+
+    private void Show(StartupPayload next)
+    {
+        if (_host != null && (!next.HasHost || next.Layer != _host.Layer))
         {
-            form.FormClosed += (_, _) =>
+            _host.Close();
+            _host = null;
+        }
+        // The relay only learns a cursor color when a viewer connects.
+        if (_viewer != null && (next.Viewer == null || next.Viewer.Layer != _viewer.Layer || next.Viewer.CursorColor != _viewer.CursorColor))
+        {
+            var old = _viewer;
+            _viewer = null;
+            old.Close();
+        }
+        if (next.HasHost)
+        {
+            if (_host != null) _host.Apply(next);
+            else
             {
-                if (Interlocked.Increment(ref _closed) >= _forms.Length)
-                {
-                    ExitThread();
-                    return;
-                }
-                foreach (var other in _forms)
-                {
-                    if (other == form || other.IsDisposed) continue;
-                    try { other.Close(); } catch { /* already gone */ }
-                }
+                // This context reads stdin once for every layer.
+                _host = new OverlayForm(next) { WatchStdin = false };
+                _host.Show();
+            }
+        }
+        if (next.Viewer == null) return;
+        if (_viewer != null) _viewer.Apply(next);
+        else if (next.Viewer.Layer == 0 || next.Viewer.Layer != _endedViewer)
+        {
+            var viewer = new ViewerOverlayForm(next);
+            viewer.FormClosed += (_, _) =>
+            {
+                // It ended by itself. The launcher was told and joins again with a new layer.
+                if (_viewer != viewer) return;
+                _viewer = null;
+                _endedViewer = viewer.Layer;
             };
+            _viewer = viewer;
+            viewer.Show();
         }
     }
 
-    public void Start()
+    private void ReadUpdates()
     {
-        foreach (var form in _forms) form.Show();
-        StartStdinWatcher();
-    }
-
-    private void StartStdinWatcher()
-    {
-        var thread = new Thread(() =>
+        try
         {
-            try
-            {
-                // The parent keeps stdin open while the overlay should live; EOF means shutdown.
-                while (Console.In.ReadLine() != null) { }
-            }
-            catch
-            {
-                // Treat a broken pipe as EOF.
-            }
-            foreach (var form in _forms)
+            // The parent keeps stdin open while the overlay should live; EOF means shutdown.
+            while (Console.In.ReadLine() is string line)
             {
                 try
                 {
-                    if (form.IsHandleCreated)
-                        form.BeginInvoke(new Action(() => { if (!form.IsDisposed) form.Close(); }));
+                    var payload = StartupPayload.Parse(line);
+                    OnUi(() => Show(payload));
                 }
-                catch (ObjectDisposedException) { }
-                catch (InvalidOperationException) { }
+                catch (Exception ex) when (ex is FormatException or JsonException or InvalidOperationException or KeyNotFoundException)
+                {
+                    Program.Log("Ignored an overlay update: " + ex.Message);
+                }
             }
-        })
+        }
+        catch
         {
-            IsBackground = true,
-            Name = "LookHereOverlayStdin"
-        };
-        thread.Start();
+            // Treat a broken pipe as EOF.
+        }
+        OnUi(() =>
+        {
+            _host?.Close();
+            _viewer?.Close();
+            ExitThread();
+        });
+    }
+
+    private void OnUi(Action action)
+    {
+        try { _ui.BeginInvoke(action); }
+        catch (InvalidOperationException) { /* Already shutting down. */ }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _ui.Dispose();
+        base.Dispose(disposing);
     }
 }
 
@@ -73,7 +113,7 @@ public static class Program
     {
         try
         {
-            // The launcher writes one JSON line with connection details, then keeps stdin open until shutdown.
+            // The launcher writes JSON lines with connection details and keeps stdin open until shutdown.
             string? line = Console.In.ReadLine();
             if (string.IsNullOrWhiteSpace(line))
             {
@@ -86,25 +126,15 @@ public static class Program
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            // No error dialogs from an invisible window. Exit, and the launcher starts a fresh overlay.
+            Application.ThreadException += (_, e) =>
+            {
+                Log("Overlay failed: " + e.Exception);
+                Environment.Exit(1);
+            };
 
-            var forms = new List<Form>();
-            if (payload.HasHost)
-            {
-                // The launcher watches stdin once for every layer.
-                forms.Add(new OverlayForm(payload) { WatchStdin = false });
-            }
-            if (payload.Viewer != null)
-            {
-                forms.Add(new ViewerOverlayForm(payload));
-            }
-            if (forms.Count == 0)
-            {
-                Log("Startup payload has no overlay layer.");
-                return 2;
-            }
-
-            using var context = new OverlayContext(forms.ToArray());
-            context.Start();
+            using var context = new OverlayContext();
+            context.Start(payload);
             Application.Run(context);
             return 0;
         }
@@ -115,7 +145,7 @@ public static class Program
         }
     }
 
-    private static void Log(string message)
+    internal static void Log(string message)
     {
         try
         {

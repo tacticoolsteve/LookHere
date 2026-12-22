@@ -22,11 +22,15 @@ public partial class MainWindow : Window
     Release? latest;
     int page;
     bool busy, checking, confirmedUpdate, preview, exit, rolledBack;
+    // An automatic update that waits for the end of a call.
+    readonly System.Windows.Threading.DispatcherTimer updateTimer = new() { Interval = TimeSpan.FromSeconds(20) };
+    bool updateWaiting;
+    int idleTicks;
 
     public MainWindow()
     {
         InitializeComponent();
-        prefs = Install.Load(prefsPath);
+        prefs = Install.LoadOrReset(prefsPath);
         options = Install.Options();
         savedOptions = options.DeepClone().AsObject();
         manager = new StandaloneManager(prefs, SavePrefs);
@@ -42,6 +46,7 @@ public partial class MainWindow : Window
             if (busy && !exit) { e.Cancel = true; return; }
             if (!exit && Flag("tray")) { e.Cancel = true; Hide(); return; }
             manager.Changed -= OnManagerChanged;
+            updateTimer.Stop();
             lifetime.Cancel();
             manager.Dispose();
             tray.Dispose();
@@ -58,7 +63,7 @@ public partial class MainWindow : Window
 
     bool Flag(string key)
     {
-        lock (prefs) return prefs[key]?.GetValue<bool>() ?? false;
+        lock (prefs) return prefs[key] is JsonValue value && value.TryGetValue(out bool on) && on;
     }
     static readonly Dictionary<string, string[]> Themes = new()
     {
@@ -163,7 +168,15 @@ public partial class MainWindow : Window
             Dispatcher.BeginInvoke(new Action(() =>
             {
                 if (preview || busy || !IsLoaded) return;
-                if (page == 0) ApplyStandalone(manager.Snapshot);
+                var s = manager.Snapshot;
+                // The first check only covers startup. After that the running connections know best.
+                if (s.RelayStatus is "Relay online" or "Reconnecting")
+                {
+                    healthSequence++;
+                    Status.Text = s.RelayStatus;
+                    Indicator.Fill = Ink(s.RelayStatus == "Relay online" ? "live" : "dim");
+                }
+                if (page == 0) ApplyStandalone(s);
             }));
         }
         catch (InvalidOperationException) { }
@@ -447,7 +460,9 @@ public partial class MainWindow : Window
         manager.Start();
         _ = Task.Run(() => DiscordTiles.Follow(manager, lifetime.Token));
         Health();
-        Check(true);
+        Check(true, true);
+        updateTimer.Tick += (_, _) => UpdateWhenIdle();
+        updateTimer.Start();
     }
 
     int healthSequence;
@@ -472,7 +487,30 @@ public partial class MainWindow : Window
         Status.Text = "Offline";
     }
 
-    async void Check(bool background)
+    // Also true after Stop Sharing, because a restart would share the same stream again.
+    bool InUse { get { var s = manager.Snapshot; return s.HostActive || s.ViewerActive || s.AutoHostPaused; } }
+
+    // Installing restarts LookHere, so an automatic update does not interrupt a call.
+    void PostponeUpdate()
+    {
+        updateWaiting = true;
+        idleTicks = 0;
+        Notice.Text = "LookHere v" + latest?.Version + " installs when you finish sharing and watching. Open Updates to install it now.";
+    }
+
+    void UpdateWhenIdle()
+    {
+        if (!updateWaiting || busy || checking) return;
+        if (InUse) idleTicks = 0;
+        // Two quiet minutes. A shorter gap can be a reconnect or a friend who restarts their stream.
+        else if (++idleTicks >= 6)
+        {
+            updateWaiting = false;
+            Check(true);
+        }
+    }
+
+    async void Check(bool background, bool starting = false)
     {
         if (checking || busy) return;
         checking = true;
@@ -495,7 +533,11 @@ public partial class MainWindow : Window
             if (Updates.Newer("launcher", latest.Components["launcher"]))
             {
                 confirmedUpdate = true;
-                if (Flag("auto") && !rolledBack && !busy) Update();
+                if (Flag("auto") && !rolledBack && !busy)
+                {
+                    if (InUse && !starting) PostponeUpdate();
+                    else Update(!starting);
+                }
                 else if (!rolledBack || !background) Notice.Text = "LookHere update available. Open Updates to install.";
             }
             else
@@ -516,17 +558,23 @@ public partial class MainWindow : Window
     }
 
     void Report(double n) => Dispatcher.InvokeAsync(() => Progress.Value = n);
-    void Update()
+    void Update() => Update(false);
+    void Update(bool yielding)
     {
         if (latest is not Release release) return;
+        updateWaiting = false;
         RunWork(async () =>
         {
-            await Updates.Apply(release, Report);
+            // Sharing and watching go on during the download and only stop for the restart.
+            var bytes = await Updates.Fetch(release, Report);
+            if (yielding && InUse) return null;
+            manager.Suspend();
+            Updates.Apply(release, bytes);
             return "Restarting LookHere…";
         }, true);
     }
 
-    async void RunWork(Func<Task<string>> work, bool restart = false)
+    async void RunWork(Func<Task<string?>> work, bool restart = false)
     {
         if (busy) return;
         busy = true;
@@ -535,10 +583,11 @@ public partial class MainWindow : Window
         Progress.Value = 0;
         Notice.Text = "Preparing files…";
         // Stop standalone host/viewer and the overlay child before files or Discord change.
-        manager.Suspend();
+        if (!restart) manager.Suspend();
         try
         {
             var success = await Task.Run(work);
+            if (success == null) { PostponeUpdate(); return; }
             if (restart) { exit = true; Close(); return; }
             options = Install.Options();
             savedOptions = options.DeepClone().AsObject();
