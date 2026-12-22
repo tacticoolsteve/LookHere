@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,28 +26,94 @@ async function until(check, what, timeoutMs = 30000) {
     }
 }
 
+const CLOSE = 8, PING = 9, PONG = 10;
+
+/** Splits one direction of a WebSocket connection into frames. */
+function frames(receive) {
+    let rest = Buffer.alloc(0);
+    return data => {
+        rest = Buffer.concat([rest, data]);
+        while (rest.length >= 2) {
+            const short = rest[1] & 127, masked = rest[1] >> 7;
+            const head = (short === 126 ? 4 : short === 127 ? 10 : 2) + masked * 4;
+            if (rest.length < head) return;
+            const size = short === 126 ? rest.readUInt16BE(2) : short === 127 ? Number(rest.readBigUInt64BE(2)) : short;
+            if (rest.length < head + size) return;
+            const frame = rest.subarray(0, head + size);
+            rest = rest.subarray(head + size);
+            receive(frame[0] & 15, frame, () => frame.subarray(head).map((byte, i) => masked ? byte ^ frame[head - 4 + i % 4] : byte));
+        }
+    };
+}
+
+/**
+ * Render sits between the apps and the relay. Measured on 2026-12-22, it passes messages on, but it answers pings
+ * itself, does not pass close codes on, and tells the other side about a lost connection only 20 seconds later.
+ */
+function throughRender(line, app, relay, request) {
+    let goodbye = false, answer = Buffer.alloc(0), open = false;
+    const tell = other => { if (goodbye) other.destroy(); else setTimeout(() => other.destroy(), 20000).unref(); };
+    const fromApp = frames((kind, frame, content) => {
+        if (kind === PING) app.write(Buffer.concat([Buffer.from([0x80 | PONG, content().length]), content()]));
+        else if (kind !== PONG) {
+            goodbye ||= kind === CLOSE;
+            relay.write(frame);
+        }
+    });
+    const fromRelay = frames((kind, frame, content) => {
+        if (kind === PING) relay.write(Buffer.concat([Buffer.from([0x80 | PONG, 0x80 | content().length, 0, 0, 0, 0]), content()]));
+        else if (kind === CLOSE && !goodbye) tell(app);
+        else if (kind !== PONG && !(line.unexplained && frame.includes('"t":"closed"'))) app.write(frame);
+    });
+    app.on("data", fromApp);
+    relay.on("data", data => {
+        if (open) return fromRelay(data);
+        answer = Buffer.concat([answer, data]);
+        const end = answer.indexOf("\r\n\r\n") + 4;
+        if (end < 4) return;
+        open = true;
+        app.write(answer.subarray(0, end));
+        fromRelay(answer.subarray(end));
+    });
+    app.on("close", () => { if (!line.frozen) tell(relay); });
+    relay.on("close", () => tell(app));
+    relay.write(request);
+}
+
 /** One person's internet connection. It counts relay sockets and can go away like Wi-Fi does. */
 async function connection(relayPort) {
     const pairs = new Set();
-    const line = { sockets: 0, online: true, frozen: false };
+    const line = { sockets: 0, online: true, frozen: false, unexplained: false };
     const server = net.createServer(app => {
         if (!line.online) { app.destroy(); return; }
         const relay = net.connect(relayPort(), "127.0.0.1");
         const pair = [app, relay];
         pairs.add(pair);
-        app.once("data", first => { if (first.toString("latin1").startsWith("GET /ws")) line.sockets++; });
-        for (const [from, to] of [[app, relay], [relay, app]]) {
-            from.on("data", data => to.write(data));
-            from.on("error", () => { });
-            from.on("close", () => { pairs.delete(pair); if (!line.frozen) to.destroy(); });
+        for (const socket of pair) {
+            socket.on("error", () => { });
+            socket.on("close", () => { if (app.closed && relay.closed) pairs.delete(pair); });
         }
+        app.once("data", request => {
+            if (request.toString("latin1").startsWith("GET /ws")) {
+                line.sockets++;
+                throughRender(line, app, relay, request);
+                return;
+            }
+            relay.write(request);
+            for (const [from, to] of [[app, relay], [relay, app]]) {
+                from.on("data", data => to.write(data));
+                from.on("close", () => { if (!line.frozen) to.destroy(); });
+            }
+        });
     });
     await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
     line.port = server.address().port;
-    line.drop = () => { for (const pair of pairs) for (const socket of pair) socket.destroy(); };
-    // Nothing arrives any more, and nobody is told.
-    line.freeze = () => { line.frozen = true; for (const pair of pairs) for (const socket of pair) socket.pause(); };
-    line.close = () => { line.frozen = false; line.drop(); server.close(); };
+    line.drop = () => { for (const [app] of pairs) app.destroy(); };
+    // The computer is gone, and nobody is told.
+    line.freeze = () => { line.frozen = true; for (const [app] of pairs) app.pause(); };
+    // The relay is gone without a goodbye.
+    line.cut = () => { for (const [, relay] of pairs) relay.destroy(); };
+    line.close = () => { line.frozen = false; for (const pair of pairs) for (const socket of pair) socket.destroy(); server.close(); };
     return line;
 }
 
@@ -221,6 +287,26 @@ describe("recovering without a click", { concurrency: Math.max(3, availableParal
         assert.equal(a.state.invite, invite, "friends keep the code they have");
     });
 
+    test("a crashed relay brings both back", async t => {
+        const world = await call(t), { a, b } = world;
+        for (const { line } of [a, b]) line.cut();
+        await world.stopRelay();
+        await world.startRelay();
+        await Promise.all([a, b].map(person => person.until(s => !s.sharing, "notices that the relay lost the stream")));
+        await world.connected(45000);
+    });
+
+    test("a relay that no longer knows the stream and does not say so", async t => {
+        const world = await call(t), { a, b } = world;
+        // Relays before 0.6.8 only send a close code, which gets lost on the way.
+        for (const { line } of [a, b]) line.unexplained = true;
+        for (const { line } of [a, b]) line.drop();
+        await world.stopRelay();
+        await world.startRelay();
+        await Promise.all([a, b].map(person => person.until(s => !s.sharing, "notices that the relay lost the stream")));
+        await world.connected(45000);
+    });
+
     test("a friend who restarts their stream is picked up again", async t => {
         const world = await call(t), { a, b } = world;
         const { overlays } = a.state, before = a.history.length;
@@ -279,10 +365,24 @@ describe("recovering without a click", { concurrency: Math.max(3, availableParal
         const world = await call(t), { a, b } = world;
         await a.stop();
         await b.until(s => s.pointingAt === null && s.guests.length === 0, "is alone", 15000);
+        // As if the choice was made 25 minutes ago. Choices expire after 30.
+        const file = join(a.home, "LookHere", "launcher.json"), prefs = JSON.parse(await readFile(file, "utf8"));
+        prefs.watching.at -= 25 * 60000;
+        await writeFile(file, JSON.stringify(prefs));
         await a.start(world.port);
         await a.until(s => s.sharing, "shares again", 15000);
         a.does("video " + b.name.toLowerCase());
         await world.connected();
+        // Watching must renew the saved time. Otherwise a crash late in a long call would lose the choice.
+        const { watching } = JSON.parse(await readFile(file, "utf8"));
+        assert.ok(Date.now() - watching.at < 60000, "the saved choice counts as recent again");
+    });
+
+    test("a friend who stops watching leaves the list at once", async t => {
+        const { a, b } = await call(t);
+        b.does("stop-watching");
+        await a.until(s => s.guests.length === 0, "is no longer pointed at", 5000);
+        assert.ok(a.connected && b.state.sharing, "the other direction is not affected");
     });
 
     test("leaving the call still disconnects", async t => {

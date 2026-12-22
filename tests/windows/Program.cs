@@ -237,6 +237,14 @@ static class Test
         }));
         Assert(layered.Layer == 3 && layered.Viewer is { Layer: 4, Paused: true } && bothPayload.Layer == 0
             && bothPayload.Viewer is { Layer: 0, Paused: false }, "overlay layers and pausing reach the payload");
+        Assert(RelayConnection.IsClosing("""{"t":"closed","code":4001,"reason":"replaced"}""", out int closeCode, out string closeReason)
+            && closeCode == 4001 && closeReason == "replaced"
+            && RelayConnection.IsClosing("""{"t":"end","reason":"voice_ended"}""", out closeCode, out closeReason)
+            && closeCode == 4004 && closeReason == "voice_ended", "the relay's goodbye is understood");
+        Assert(!RelayConnection.IsClosing("""{"t":"join","viewer":{"id":"a","name":"closed"}}""", out _, out _)
+            && !RelayConnection.IsClosing("""{"t":{"end":1},"closed":"end"}""", out _, out _)
+            && !RelayConnection.IsClosing("[\"end\"]", out _, out _) && !RelayConnection.IsClosing("{\"closed\"", out _, out _),
+            "a friend's name or a broken message is not a goodbye");
         bool missingAreaRejected = false;
         try { StartupPayload.Parse("""{"wsUrl":"wss://lookhere-relay.onrender.com/ws","viewer":{"sessionId":"session12345","viewerToken":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"}}"""); }
         catch (FormatException) { missingAreaRejected = true; }

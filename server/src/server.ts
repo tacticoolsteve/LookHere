@@ -140,7 +140,11 @@ interface SocketState {
     sessionId: string | null;
     viewerId: string | null;
     alive: boolean;
+    /** The app answers our "alive" messages. Render answers WebSocket pings itself, even for a computer that is gone. */
+    answers: boolean;
 }
+
+const ALIVE = JSON.stringify({ t: "alive" });
 
 function sha256(value: string): string {
     return createHash("sha256").update(value, "utf8").digest("hex");
@@ -269,10 +273,19 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         if (payload) sendRaw(ws, payload, droppable);
     }
 
+    /**
+     * Disconnects an app and says why. Render does not pass close codes on and leaves the app waiting for 20 seconds,
+     * so the reason also goes out as an ordinary message.
+     */
     function closeSocket(ws: WebSocket | null, code: number, reason: string): void {
         if (!ws || ws.readyState === WebSocket.CLOSED) return;
-        if (ws.readyState === WebSocket.OPEN) ws.close(code, reason.slice(0, 100));
-        else ws.terminate();
+        if (ws.readyState !== WebSocket.OPEN) {
+            ws.terminate();
+            return;
+        }
+        reason = reason.slice(0, 100);
+        send(ws, { t: "closed", code, reason });
+        ws.close(code, reason);
     }
 
     function statePayload(session: Session, canPoint: boolean, codeRequired: boolean): string {
@@ -769,6 +782,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         }
         const tokenHash = sha256(token);
         state.authTimer = clearTimer(state.authTimer);
+        state.answers = msg.alive === true;
 
         if (role === "host") {
             if (!safeHashEqual(tokenHash, session.hostTokenHash)) {
@@ -931,7 +945,8 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             role: null,
             sessionId: null,
             viewerId: null,
-            alive: true
+            alive: true,
+            answers: false
         };
         sockets.set(ws, state);
         connectionCount++;
@@ -943,6 +958,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
         state.authTimer.unref?.();
 
         ws.on("message", (data, binary) => {
+            state.alive = true;
             if (binary) { closeSocket(ws, 1003, "text_only"); return; }
             try {
                 handleMessage(ws, data);
@@ -950,7 +966,7 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
                 opts.log(`message handler error: ${error instanceof Error ? error.message : "unknown"}`);
             }
         });
-        ws.on("pong", () => { state.alive = true; });
+        ws.on("pong", () => { if (!state.answers) state.alive = true; });
         ws.on("close", () => cleanupSocket(ws));
         ws.on("error", () => cleanupSocket(ws));
     });
@@ -1132,10 +1148,11 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
     function hostResponds(session: Session): Promise<boolean> {
         const ws = session.hostSocket;
         if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.resolve(false);
+        const answer = sockets.get(ws)?.answers ? "message" : "pong";
         return new Promise(resolve => {
             const finish = (alive: boolean) => {
                 clearTimeout(timer);
-                ws.off("pong", answered);
+                ws.off(answer, answered);
                 ws.off("close", gone);
                 // The host may have reconnected with its own token in the meantime.
                 resolve(alive || (session.hostConnected && session.hostSocket !== ws));
@@ -1143,9 +1160,12 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             const answered = () => finish(true);
             const gone = () => finish(false);
             const timer = setTimeout(gone, opts.hostProbeMs);
-            ws.on("pong", answered);
+            ws.on(answer, answered);
             ws.on("close", gone);
-            try { ws.ping(); } catch { finish(false); }
+            try {
+                if (answer === "message") sendRaw(ws, ALIVE);
+                else ws.ping();
+            } catch { finish(false); }
         });
     }
 
@@ -1568,7 +1588,8 @@ export function createLookHereServer(options: LookHereServerOptions = {}): LookH
             }
             state.alive = false;
             try {
-                ws.ping();
+                if (state.answers) sendRaw(ws, ALIVE);
+                else ws.ping();
             } catch {
                 ws.terminate();
             }

@@ -44,12 +44,12 @@ function people(base: string, wsUrl: string) {
         { authorization: "Bearer " + (await poll(OWNER)).json.hostGrant });
     const join = async (extra: Record<string, unknown> = {}) => post(base, "/api/sessions/join", { discoveryKey: streamKey(OWNER), ...extra },
         { authorization: "Bearer " + (await poll(VIEWER)).json.viewerGrant });
-    const host = async (extra: Record<string, unknown> = {}, options: ClientOptions = {}) => {
+    const host = async (extra: Record<string, unknown> = {}, options: ClientOptions = {}, auth: Record<string, unknown> = {}) => {
         const created = await create(extra);
         assert.equal(created.status, 201);
         const { sessionId, hostToken, overlayToken } = created.json;
         return {
-            socket: await Client.authed(wsUrl, { role: "host", sessionId, token: hostToken }, options),
+            socket: await Client.authed(wsUrl, { role: "host", sessionId, token: hostToken, ...auth }, options),
             overlay: await Client.authed(wsUrl, { role: "overlay", sessionId, token: overlayToken }),
             joinCode: created.json.joinCode as string
         };
@@ -188,7 +188,7 @@ describe("staying connected", { concurrency: true }, () => {
     });
 
     test("an owner can restart a stream whose old connection is dead, but not take over a live one", async t => {
-        const { host, watch, create, join } = await voiceRelay(t, { hostProbeMs: 150 });
+        const { host, watch, create, join } = await voiceRelay(t, { hostProbeMs: 500 });
         // This computer went to sleep: the connection still looks open, but nothing answers.
         const asleep = await host({}, { autoPong: false });
         const before = await watch();
@@ -204,6 +204,56 @@ describe("staying connected", { concurrency: true }, () => {
         await expectNoClose(live, viewer);
     });
 
+    test("a computer that is gone cannot keep its stream, even when the network answers for it", async t => {
+        const { base, wsUrl, host, create } = await voiceRelay(t, { hostProbeMs: 150, heartbeatMs: 400 });
+        // Render answers pings itself, like this client does. Only the app can answer a message.
+        const gone = await host({}, {}, { alive: true });
+        assert.equal((await create()).status, 201);
+        assert.equal((await gone.socket.waitFor("closed")).code, 4004);
+
+        const key = discoveryKey();
+        const created = (await post(base, "/api/sessions", { discoveryKey: key })).json;
+        const auth = { role: "host", sessionId: created.sessionId, token: created.hostToken, alive: true };
+        const answering = await Client.authed(wsUrl, auth);
+        answering.ws.on("message", raw => { if (JSON.parse(raw.toString()).t === "alive") answering.send({ t: "alive" }); });
+        await sleep(1000);
+        expectOpen(answering);
+        const quiet = await Client.authed(wsUrl, { role: "overlay", sessionId: created.sessionId, token: created.overlayToken, alive: true });
+        await quiet.waitFor("alive");
+        await quiet.waitClosed();
+        expectOpen(answering);
+    });
+
+    test("a live app keeps its stream when it answers", async t => {
+        const { host, create } = await voiceRelay(t, { hostProbeMs: 1000 });
+        const live = await host({}, {}, { alive: true });
+        live.socket.ws.on("message", raw => { if (JSON.parse(raw.toString()).t === "alive") live.socket.send({ t: "alive" }); });
+        assert.equal((await create()).status, 409);
+        await expectNoClose(live.socket);
+    });
+
+    test("every reason for a disconnect also arrives as a message", async t => {
+        // Render does not pass close codes on. Without the message, apps up to 0.6.7 kept asking for a session that was gone.
+        const { base, wsUrl } = await startRelay(t, { authTimeoutMs: 500 });
+        const refused = async (auth: Record<string, unknown> | null) => {
+            const client = await Client.open(wsUrl);
+            if (auth) client.send({ t: "auth", ...auth });
+            const { code, reason } = await client.waitFor("closed");
+            assert.deepEqual(await client.waitClosed(), { code, reason });
+            return [code, reason];
+        };
+        const { sessionId, hostToken } = (await post(base, "/api/sessions", { discoveryKey: discoveryKey() })).json;
+        assert.deepEqual(await refused({ role: "host", sessionId: "A".repeat(22), token: hostToken }), [4004, "session_ended"]);
+        assert.deepEqual(await refused({ role: "host", sessionId, token: "B".repeat(43) }), [4001, "bad_auth"]);
+        assert.deepEqual(await refused(null), [4008, "auth_timeout"]);
+        const old = await Client.authed(wsUrl, { role: "host", sessionId, token: hostToken });
+        const host = await Client.authed(wsUrl, { role: "host", sessionId, token: hostToken });
+        assert.deepEqual(await old.waitFor("closed"), { t: "closed", code: 4001, reason: "replaced" });
+        host.send({ t: "end" });
+        await host.waitFor("end");
+        assert.equal((await host.waitFor("closed")).code, 4004);
+    });
+
     test("a manual lobby is never taken over", async t => {
         const { base, wsUrl } = await startRelay(t, { hostProbeMs: 50 });
         const key = discoveryKey();
@@ -214,7 +264,7 @@ describe("staying connected", { concurrency: true }, () => {
     });
 
     test("a restarted invite-only stream keeps its invite code", async t => {
-        const { host, watch, create } = await voiceRelay(t, { hostGraceMs: 50 });
+        const { host, watch, create } = await voiceRelay(t, { hostGraceMs: 500 });
         const invited = { config: { access: "code" } };
         const first = await host(invited);
         const viewer = await watch({ code: first.joinCode });

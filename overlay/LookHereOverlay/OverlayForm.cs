@@ -331,18 +331,27 @@ internal sealed class OverlayForm : Form
                 ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
                 ws.Options.KeepAliveTimeout = TimeSpan.FromSeconds(10);
 
-                using var readyTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                readyTimeout.CancelAfter(8000);
+                using var patience = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                patience.CancelAfter(8000);
 
-                await ws.ConnectAsync(uri, readyTimeout.Token).ConfigureAwait(false);
+                await ws.ConnectAsync(uri, patience.Token).ConfigureAwait(false);
                 var auth = JsonSerializer.Serialize(new Dictionary<string, object?>
                 {
                     ["t"] = "auth",
                     ["role"] = "overlay",
                     ["sessionId"] = _payload.SessionId,
-                    ["token"] = _payload.OverlayToken
+                    ["token"] = _payload.OverlayToken,
+                    ["alive"] = true
                 });
-                await ws.SendAsync(Encoding.UTF8.GetBytes(auth), WebSocketMessageType.Text, true, readyTimeout.Token).ConfigureAwait(false);
+                await ws.SendAsync(Encoding.UTF8.GetBytes(auth), WebSocketMessageType.Text, true, patience.Token).ConfigureAwait(false);
+
+                // Bad or replaced overlay token, or an ended session: the host will launch a fresh overlay.
+                void Closing(int code)
+                {
+                    if (code is not (4001 or 4004)) return;
+                    exitAfterClose = true;
+                    PostToUi(OnHostSessionEnded);
+                }
 
                 bool gotReady = false;
                 var buffer = new byte[16 * 1024];
@@ -353,23 +362,17 @@ internal sealed class OverlayForm : Form
                     WebSocketReceiveResult result;
                     try
                     {
-                        result = await ws.ReceiveAsync(new ArraySegment<byte>(buffer), gotReady ? ct : readyTimeout.Token).ConfigureAwait(false);
+                        result = await ws.ReceiveAsync(new ArraySegment<byte>(buffer), patience.Token).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                     {
-                        // The relay did not send "ready" in time; retry.
+                        Log(gotReady ? "Relay went silent." : "Relay did not answer in time.");
                         break;
                     }
 
                     if (result.MessageType == WebSocketMessageType.Close)
                     {
-                        int code = ws.CloseStatus.HasValue ? (int)ws.CloseStatus.Value : 0;
-                        if (code == 4001 || code == 4004)
-                        {
-                            // Bad/replaced overlay token or ended session: the host will launch a fresh overlay.
-                            exitAfterClose = true;
-                            PostToUi(OnHostSessionEnded);
-                        }
+                        Closing(ws.CloseStatus.HasValue ? (int)ws.CloseStatus.Value : 0);
                         break;
                     }
 
@@ -385,6 +388,18 @@ internal sealed class OverlayForm : Form
                     string json = Encoding.UTF8.GetString(messageBuffer.GetBuffer(), 0, (int)messageBuffer.Length);
                     messageBuffer.SetLength(0);
 
+                    if (RelayConnection.IsClosing(json, out int closeCode, out _))
+                    {
+                        Closing(closeCode);
+                        break;
+                    }
+                    if (json == RelayConnection.Alive)
+                    {
+                        patience.CancelAfter(RelayConnection.Silence);
+                        await ws.SendAsync(Encoding.UTF8.GetBytes(json), WebSocketMessageType.Text, true, patience.Token).ConfigureAwait(false);
+                        continue;
+                    }
+
                     if (!gotReady)
                     {
                         bool isReady = false;
@@ -398,6 +413,7 @@ internal sealed class OverlayForm : Form
                         {
                             gotReady = true;
                             attempt = 0;
+                            patience.CancelAfter(Timeout.InfiniteTimeSpan);
                         }
                     }
 
@@ -535,9 +551,6 @@ internal sealed class OverlayForm : Form
                     _pings.Clear();
                     _drawing.Clear();
                     RedrawStatic();
-                    break;
-                case "end":
-                    OnHostSessionEnded();
                     break;
                 case "state":
                 case "count":

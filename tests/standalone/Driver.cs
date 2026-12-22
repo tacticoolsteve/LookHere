@@ -77,6 +77,7 @@ static class Driver
                     case "invite-only": manager.SetPref("hostInviteOnly", true); break;
                     case "code": manager.SubmitViewerCode(words[1]); break;
                     case "stop-sharing": manager.StopHost(); break;
+                    case "stop-watching": manager.StopViewer(); break;
                     default: throw new ArgumentException(line);
                 }
             }

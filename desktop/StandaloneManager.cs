@@ -175,7 +175,7 @@ internal sealed partial class StandaloneManager : IDisposable
     private static readonly TimeSpan WatchMemory = TimeSpan.FromMinutes(30), RegionWatchMemory = TimeSpan.FromMinutes(2);
     private readonly Dictionary<string, string> _watchNames = new(StringComparer.Ordinal);
     private string _watchChannel = "", _watchSaved = "";
-    private DateTime _watchSeenAt = DateTime.MinValue;
+    private DateTime _watchSeenAt = DateTime.MinValue, _watchSavedAt = DateTime.MinValue;
     private bool _inviteOnly;
     private string _shareMode = "monitor";
     private int _shareMonitor = 1;
@@ -423,7 +423,11 @@ internal sealed partial class StandaloneManager : IDisposable
             if (_viewer != null) Install.Log("Viewer paused. Discord video not found" + (_focusMissingWhy.Length > 0 ? " (" + _focusMissingWhy + ")." : "."));
         }
 
-        if (_lobby != null && ChosenOwners().Any(id => Standalone.IsStreaming(_lobby, id))) _watchSeenAt = now;
+        if (_lobby != null && ChosenOwners().Any(id => Standalone.IsStreaming(_lobby, id)))
+        {
+            _watchSeenAt = now;
+            SaveWatch();
+        }
         if (!_autoLobby || _pluginActiveCached || now - _watchSeenAt > (_watchMode == "region" ? RegionWatchMemory : WatchMemory))
             ForgetWatch();
         else if (_lobby != null && _watchMode == "monitor" && _manualWatch == null)
@@ -814,13 +818,18 @@ internal sealed partial class StandaloneManager : IDisposable
         SaveWatch();
     }
 
-    /// <summary>Keeps the choice when LookHere restarts or updates. Stores account ids and the channel, no names.</summary>
+    /// <summary>
+    /// Keeps the choice when LookHere restarts or updates. Stores account ids and the channel, no names.
+    /// The saved time is renewed every minute while a chosen friend streams, so that a crash keeps the choice too.
+    /// </summary>
     private void SaveWatch(bool closing = false)
     {
         var chosen = ChosenOwners().ToArray();
         string key = chosen.Length == 0 ? "" : _watchChannel + "|" + string.Join(",", chosen);
-        if (key == _watchSaved && (!closing || chosen.Length == 0)) return;
+        bool renew = chosen.Length > 0 && (closing || _watchSeenAt - _watchSavedAt > TimeSpan.FromMinutes(1));
+        if (key == _watchSaved && !renew) return;
         _watchSaved = key;
+        _watchSavedAt = _watchSeenAt;
         SavePref("watching", chosen.Length == 0 ? null : new JsonObject
         {
             ["channel"] = _watchChannel,
@@ -841,7 +850,7 @@ internal sealed partial class StandaloneManager : IDisposable
         if (owners.Length == 0) return;
         // Only used if you are still in the same channel. OnLobby checks that before anything is watched.
         _watchChannel = channel;
-        _watchSeenAt = DateTimeOffset.FromUnixTimeMilliseconds(at).UtcDateTime;
+        _watchSeenAt = _watchSavedAt = DateTimeOffset.FromUnixTimeMilliseconds(at).UtcDateTime;
         _preferredOwner = owners[0];
         if (_watchMode == "monitor") _selectedOwners.UnionWith(owners);
         _watchSaved = channel + "|" + string.Join(",", ChosenOwners());

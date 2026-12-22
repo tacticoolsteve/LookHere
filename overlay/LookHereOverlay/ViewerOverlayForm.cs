@@ -184,6 +184,7 @@ internal sealed class ViewerOverlayForm : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         _exitRequested = true;
+        RelayConnection.Leave(_socket);
         try { _cts.Cancel(); } catch { /* ignore */ }
         _animating = false;
         _inputTimer.Stop();
@@ -243,20 +244,34 @@ internal sealed class ViewerOverlayForm : Form
                 ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
                 ws.Options.KeepAliveTimeout = TimeSpan.FromSeconds(10);
 
-                using var readyTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                readyTimeout.CancelAfter(10000);
+                using var patience = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                patience.CancelAfter(10000);
 
-                await ws.ConnectAsync(uri, readyTimeout.Token).ConfigureAwait(false);
+                await ws.ConnectAsync(uri, patience.Token).ConfigureAwait(false);
                 var auth = JsonSerializer.Serialize(new Dictionary<string, object?>
                 {
                     ["t"] = "auth",
                     ["role"] = "viewer",
                     ["sessionId"] = _viewer.SessionId,
                     ["cursorColor"] = _viewer.CursorColor,
-                    ["token"] = _viewer.ViewerToken
+                    ["token"] = _viewer.ViewerToken,
+                    ["alive"] = true
                 });
-                await ws.SendAsync(Encoding.UTF8.GetBytes(auth), WebSocketMessageType.Text, true, readyTimeout.Token).ConfigureAwait(false);
+                await ws.SendAsync(Encoding.UTF8.GetBytes(auth), WebSocketMessageType.Text, true, patience.Token).ConfigureAwait(false);
                 _socket = ws;
+
+                // The session ended or this viewer token was replaced. The launcher decides what next.
+                void Closing(int code)
+                {
+                    if (code is not (4001 or 4004)) return;
+                    exitAfterClose = true;
+                    PostToUi(() =>
+                    {
+                        if (_exitRequested) return;
+                        ReportStatus(JsonSerializer.Serialize(new { t = "end", canPoint = false, codeRequired = false }));
+                        RequestExit();
+                    });
+                }
 
                 bool gotReady = false;
                 var buffer = new byte[16 * 1024];
@@ -267,27 +282,17 @@ internal sealed class ViewerOverlayForm : Form
                     WebSocketReceiveResult result;
                     try
                     {
-                        result = await ws.ReceiveAsync(new ArraySegment<byte>(buffer), gotReady ? ct : readyTimeout.Token).ConfigureAwait(false);
+                        result = await ws.ReceiveAsync(new ArraySegment<byte>(buffer), patience.Token).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                     {
+                        Log(gotReady ? "Viewer relay went silent." : "Viewer relay did not answer in time.");
                         break;
                     }
 
                     if (result.MessageType == WebSocketMessageType.Close)
                     {
-                        int code = ws.CloseStatus.HasValue ? (int)ws.CloseStatus.Value : 0;
-                        if (code == 4001 || code == 4004)
-                        {
-                            // Session ended or this viewer token was replaced. The launcher decides what next.
-                            exitAfterClose = true;
-                            PostToUi(() =>
-                            {
-                                if (_exitRequested) return;
-                                ReportStatus(JsonSerializer.Serialize(new { t = "end", canPoint = false, codeRequired = false }));
-                                RequestExit();
-                            });
-                        }
+                        Closing(ws.CloseStatus.HasValue ? (int)ws.CloseStatus.Value : 0);
                         break;
                     }
 
@@ -302,6 +307,18 @@ internal sealed class ViewerOverlayForm : Form
                     string json = Encoding.UTF8.GetString(messageBuffer.GetBuffer(), 0, (int)messageBuffer.Length);
                     messageBuffer.SetLength(0);
 
+                    if (RelayConnection.IsClosing(json, out int closeCode, out _))
+                    {
+                        Closing(closeCode);
+                        break;
+                    }
+                    if (json == RelayConnection.Alive)
+                    {
+                        patience.CancelAfter(RelayConnection.Silence);
+                        await SendSerializedAsync(ws, Encoding.UTF8.GetBytes(json)).ConfigureAwait(false);
+                        continue;
+                    }
+
                     if (!gotReady)
                     {
                         bool isReady = false;
@@ -315,6 +332,7 @@ internal sealed class ViewerOverlayForm : Form
                         {
                             gotReady = true;
                             attempt = 0;
+                            patience.CancelAfter(Timeout.InfiniteTimeSpan);
                         }
                     }
 
@@ -458,7 +476,7 @@ internal sealed class ViewerOverlayForm : Form
             if (root.ValueKind != JsonValueKind.Object) return;
             string? type = root.TryGetProperty("t", out var typeEl) && typeEl.ValueKind == JsonValueKind.String ? typeEl.GetString() : null;
 
-            if (type is "ready" or "state" or "end")
+            if (type is "ready" or "state")
             {
                 ReportStatus(JsonSerializer.Serialize(new {
                     t = type,
@@ -535,13 +553,6 @@ internal sealed class ViewerOverlayForm : Form
                     _lastSentY = -1;
                     StopLocalDrawing();
                     Draw();
-                    break;
-                case "end":
-                    _pointers.Clear();
-                    _pings.Clear();
-                    _drawing.Clear();
-                    StopLocalDrawing();
-                    RequestExit();
                     break;
                 default:
                     break;

@@ -62,15 +62,21 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: LookHere-win-x64
-          path: assets
+          path: release/assets
       - name: Check files and create the draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test "$GITHUB_REF_NAME" = "v$(jq -r .version assets/manifest.json)"
-          (cd assets && tr -d '\r' < SHA256SUMS.txt | sha256sum --check --strict)
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            echo "$GITHUB_REF_NAME already has a release."
-            exit 0
-          fi
-          gh release create "$GITHUB_REF_NAME" assets/* --draft --verify-tag --title "LookHere $GITHUB_REF_NAME" --notes-file RELEASE.md
+          test "$GITHUB_REF_NAME" = "v$(jq -r .version release/assets/manifest.json)"
+          (cd release/assets && tr -d '\r' < SHA256SUMS.txt | sha256sum --check --strict)
+          # Only files covered by those checksums belong in a release.
+          test "$(ls release/assets | wc -l)" -eq "$(($(grep -c . release/assets/SHA256SUMS.txt) + 1))"
+          case "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null)" in
+            false)
+              echo "$GITHUB_REF_NAME is already published."
+              exit 0 ;;
+            true)
+              # An earlier build of this version left this draft. Its files must not mix with these.
+              gh release delete "$GITHUB_REF_NAME" --yes ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" release/assets/* --draft --verify-tag --title "LookHere $GITHUB_REF_NAME" --notes-file RELEASE.md

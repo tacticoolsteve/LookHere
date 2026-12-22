@@ -1,5 +1,6 @@
 using System.Net.WebSockets;
 using System.Text;
+using RelayConnection = LookHereOverlay.RelayConnection;
 
 namespace LookHere;
 
@@ -99,34 +100,35 @@ internal sealed partial class StandaloneManager
         string sessionId = host.SessionId;
         string token = host.HostToken;
         int attempt = 0;
+        var reported = new HashSet<string>();
 
         while (!ct.IsCancellationRequested && !host.Stopped && gen == Volatile.Read(ref _hostGen))
         {
             int closeCode = 0;
-            string closeReason = "";
-            bool gotReady = false;
+            string closeReason = "", failure = "";
+            bool gotReady = false, unanswered = false;
             HostWire? wire = null;
             try
             {
                 using var ws = new ClientWebSocket();
                 ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
                 ws.Options.KeepAliveTimeout = TimeSpan.FromSeconds(10);
-                using var readyCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                readyCts.CancelAfter(12000);
-                await ws.ConnectAsync(uri, readyCts.Token).ConfigureAwait(false);
+                using var patience = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                patience.CancelAfter(12000);
+                await ws.ConnectAsync(uri, patience.Token).ConfigureAwait(false);
                 wire = new HostWire(ws);
                 var localWire = wire;
                 Post(() => OnHostWire(gen, host, localWire));
-                string auth = new JsonObject { ["t"] = "auth", ["role"] = "host", ["sessionId"] = sessionId, ["token"] = token }.ToJsonString();
-                if (!await wire.SendAsync(auth, readyCts.Token).ConfigureAwait(false)) throw new IOException("Could not send authentication.");
+                string auth = new JsonObject { ["t"] = "auth", ["role"] = "host", ["sessionId"] = sessionId, ["token"] = token, ["alive"] = true }.ToJsonString();
+                if (!await wire.SendAsync(auth, patience.Token).ConfigureAwait(false)) throw new IOException("Could not send authentication.");
 
                 var buffer = new byte[16 * 1024];
                 using var messageBuffer = new MemoryStream();
                 while (!ct.IsCancellationRequested && !host.Stopped && gen == Volatile.Read(ref _hostGen) && ws.State == WebSocketState.Open)
                 {
                     WebSocketReceiveResult result;
-                    try { result = await ws.ReceiveAsync(new ArraySegment<byte>(buffer), gotReady ? ct : readyCts.Token).ConfigureAwait(false); }
-                    catch (OperationCanceledException) when (!ct.IsCancellationRequested) { break; }
+                    try { result = await ws.ReceiveAsync(new ArraySegment<byte>(buffer), patience.Token).ConfigureAwait(false); }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested) { unanswered = true; break; }
 
                     if (result.MessageType == WebSocketMessageType.Close)
                     {
@@ -140,10 +142,17 @@ internal sealed partial class StandaloneManager
 
                     string json = Encoding.UTF8.GetString(messageBuffer.GetBuffer(), 0, (int)messageBuffer.Length);
                     messageBuffer.SetLength(0);
-                    if (!gotReady && IsMessageType(json, "ready"))
+                    if (RelayConnection.IsClosing(json, out closeCode, out closeReason)) break;
+                    if (json == RelayConnection.Alive)
+                    {
+                        patience.CancelAfter(RelayConnection.Silence);
+                        await wire.SendAsync(json, patience.Token).ConfigureAwait(false);
+                    }
+                    else if (!gotReady && IsMessageType(json, "ready"))
                     {
                         gotReady = true;
                         attempt = 0;
+                        patience.CancelAfter(Timeout.InfiniteTimeSpan);
                         Post(() => OnHostReady(gen, host, json));
                     }
                     else
@@ -155,6 +164,7 @@ internal sealed partial class StandaloneManager
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
             catch (Exception ex)
             {
+                failure = ex is OperationCanceledException ? "no connection within 12 seconds" : ex.Message.TrimEnd('.');
                 Post(() => OnHostSocketLost(gen, host, ex.Message));
             }
             finally
@@ -167,6 +177,13 @@ internal sealed partial class StandaloneManager
             }
 
             if (ct.IsCancellationRequested || host.Stopped || gen != Volatile.Read(ref _hostGen)) break;
+            // A relay that does not answer the sign-in no longer knows this session. Relays before 0.6.8 only say so
+            // with a close code, which gets lost on the way. Asking again would never help, so start a new session.
+            if (unanswered && !gotReady) (closeCode, closeReason) = (4004, "no answer to the sign-in");
+            string why = closeCode != 0 ? closeReason + " (" + closeCode + ")" : unanswered ? "the relay went silent"
+                : failure.Length > 0 ? failure : "the connection ended";
+            if (gotReady) reported.Clear();
+            if (reported.Add(why)) Install.Log((gotReady ? "Sharing was interrupted: " : "Sharing could not connect: ") + why + ".");
             if (closeCode == 4001 || closeCode == 4004)
             {
                 Post(() => OnHostSocketClosed(gen, host, closeCode, closeReason));
@@ -277,10 +294,6 @@ internal sealed partial class StandaloneManager
                     break;
                 case "clear":
                     if (host.PointingCount != 0) { host.PointingCount = 0; Publish(); }
-                    break;
-                case "end":
-                    // The relay ended the session; make the socket fail so the close path creates a fresh one.
-                    host.Wire?.Abort();
                     break;
             }
         }
