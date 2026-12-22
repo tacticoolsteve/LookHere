@@ -874,7 +874,7 @@ internal sealed partial class StandaloneManager : IDisposable
             AutoHostPaused = hostPaused,
             CanAutoWatch = canAutoWatch,
             AutoWatchPaused = watchPaused,
-            HostStatus = host?.State ?? (_autoHostError != null && !_manualHost ? "error" : "idle"),
+            HostStatus = host?.State == "connected" && !_hostOverlayReady ? "reconnecting" : host?.State ?? (_autoHostError != null && !_manualHost ? "error" : "idle"),
             HostError = host?.Error ?? (_manualHost ? null : _autoHostError),
             HostActive = host != null || _manualHost,
             HostConnected = host?.State == "connected",

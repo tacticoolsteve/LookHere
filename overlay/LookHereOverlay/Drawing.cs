@@ -2,11 +2,28 @@ using System.Drawing.Drawing2D;
 
 namespace LookHereOverlay;
 
+// Older overlays display the reserved lavender swatch as a solid color.
+internal static class Rainbow
+{
+    private static readonly int[] Stops = [0xB49AFB, 0xFF98C8, 0xFF9393, 0xFFD37A, 0x65E5D1, 0x80C5FF];
+    public static bool Is(Color c) => (c.ToArgb() & 0xffffff) == Stops[0];
+    public static Color Resolve(Color c) => Is(c) ? At(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) : c;
+    internal static Color At(long ms)
+    {
+        double phase = ms % 5000 * Stops.Length / 5000d;
+        int i = (int)phase;
+        int a = Stops[i], b = Stops[(i + 1) % Stops.Length];
+        int Mix(int shift) => (int)Math.Round(((a >> shift) & 255) * (1 - (phase - i)) + ((b >> shift) & 255) * (phase - i));
+        return Color.FromArgb(Mix(16), Mix(8), Mix(0));
+    }
+}
+
 internal sealed class TrailPoint
 {
     public double X;
     public double Y;
     public long AtMs;
+    public Color Tint;
 }
 
 /// <summary>
@@ -67,7 +84,7 @@ internal sealed class DrawingState
             _pointCount--;
         }
         if (_pointCount >= MaxPoints) EvictOldest();
-        points.Add(new TrailPoint { X = x, Y = y, AtMs = nowMs });
+        points.Add(new TrailPoint { X = x, Y = y, AtMs = nowMs, Tint = Rainbow.Resolve(color) });
         stroke.LastAtMs = nowMs;
         _pointCount++;
     }

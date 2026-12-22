@@ -137,11 +137,13 @@ internal static class Glyphs
     }
 
     /// <summary>One sampled point on the smoothed stroke curve with its remaining life (0..1).</summary>
+    [ThreadStatic] private static List<TrailSample>? _scratch;
     private struct TrailSample
     {
         public float X;
         public float Y;
         public float Life;
+        public Color Tint;
     }
 
     private static float CatmullRom(float a0, float a1, float a2, float a3, float t0, float t1, float t2, float t3, float t)
@@ -171,7 +173,8 @@ internal static class Glyphs
 
         float unit = Math.Clamp(scale, 0.6f, 2.6f);
         float baseWidth = 7f * unit;
-        var samples = new List<TrailSample>((lastPoint - first) * 8 + 1);
+        var samples = _scratch ??= new List<TrailSample>(256);
+        samples.Clear();
         for (int i = first; i < lastPoint; i++)
         {
             int i0 = Math.Max(first, i - 1);
@@ -204,9 +207,10 @@ internal static class Glyphs
             {
                 float fraction = s / (float)steps;
                 float t = t1 + k12 * fraction;
-                long age = (nowMs - at1) + (long)((at2 - at1) * fraction);
+                long age = (nowMs - at1) - (long)((at2 - at1) * fraction);
                 samples.Add(new TrailSample
                 {
+                    Tint = points[i1].Tint,
                     X = CatmullRom(x0, x1, x2, x3, t0, t1, t2, t3, t),
                     Y = CatmullRom(y0, y1, y2, y3, t0, t1, t2, t3, t),
                     Life = Math.Clamp(1f - age / (float)TrailFadeMs, 0f, 1f)
@@ -215,6 +219,7 @@ internal static class Glyphs
         }
         samples.Add(new TrailSample
         {
+            Tint = points[lastPoint].Tint,
             X = CaptureArea.Pixel(points[lastPoint].X, width),
             Y = CaptureArea.Pixel(points[lastPoint].Y, height),
             Life = Math.Clamp(1f - (nowMs - points[lastPoint].AtMs) / (float)TrailFadeMs, 0f, 1f)
@@ -234,13 +239,16 @@ internal static class Glyphs
             StartCap = LineCap.Flat,
             EndCap = LineCap.Flat
         };
+        Span<PointF> buffer = stackalloc PointF[256];
         int index = 1;
         while (index < samples.Count)
         {
             int band = TrailBand(samples[index].Life, Bands);
             int start = index - 1;
             int end = index;
-            while (end + 1 < samples.Count && TrailBand(samples[end + 1].Life, Bands) == band) end++;
+            while (end + 1 < samples.Count && TrailBand(samples[end + 1].Life, Bands) == band
+                && samples[end + 1].Tint == samples[index].Tint) end++;
+            if (!samples[index].Tint.IsEmpty) color = samples[index].Tint;
             float life = (band + 0.5f) / Bands;
             bool roundStart = start == 0;
             bool roundEnd = end == samples.Count - 1;
@@ -251,12 +259,11 @@ internal static class Glyphs
             glowPen.Width = w * 1.85f + 2f * unit;
             corePen.Color = Color.FromArgb((int)(240f * life), color);
             corePen.Width = w;
-            var bandPoints = new PointF[end - start + 1];
+            int length = end - start + 1;
+            Span<PointF> bandPoints = length <= buffer.Length ? buffer[..length] : new PointF[length];
             for (int k = start; k <= end; k++) bandPoints[k - start] = new PointF(samples[k].X, samples[k].Y);
-            using var path = new GraphicsPath();
-            path.AddLines(bandPoints);
-            graphics.DrawPath(glowPen, path);
-            graphics.DrawPath(corePen, path);
+            graphics.DrawLines(glowPen, bandPoints);
+            graphics.DrawLines(corePen, bandPoints);
             index = end + 1;
         }
     }

@@ -40,7 +40,11 @@ internal sealed class OverlayForm : Form
     private long _lastAnimMs;
     private bool _started;
     private volatile bool _exitRequested;
-    private bool _layerErrorLogged;
+    private int _layerFailures;
+    private static void HostStatus(string status)
+    {
+        try { Console.Out.WriteLine(status); } catch (IOException) { }
+    }
 
     public OverlayForm(StartupPayload payload)
     {
@@ -115,14 +119,17 @@ internal sealed class OverlayForm : Form
     }
 
     /// <summary>The hosted session ended on the relay. Keep running only if a viewer layer is also active.</summary>
+    private bool _hostEnded;
     private void OnHostSessionEnded()
     {
+        if (_hostEnded) return;
+        _hostEnded = true;
         _pointers.Clear();
         _pings.Clear();
         _drawing.Clear();
         _animTimer.Stop();
         RedrawStatic();
-        if (_payload.Viewer == null) RequestExit();
+        HostStatus("host-ended");
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
@@ -263,8 +270,10 @@ internal sealed class OverlayForm : Form
         _lastAnimMs = now;
 
         bool active = false;
-        foreach (var pointer in _pointers.Values)
+        foreach (var pair in _pointers)
         {
+            var pointer = pair.Value;
+            if (_viewers.TryGetValue(pair.Key, out var info) && Rainbow.Is(info.Color)) active = true;
             double dx = pointer.TargetX - pointer.X;
             double dy = pointer.TargetY - pointer.Y;
             if (Math.Abs(dx) > MotionEpsilon || Math.Abs(dy) > MotionEpsilon)
@@ -296,6 +305,7 @@ internal sealed class OverlayForm : Form
     {
         Draw();
         StopAnimationIfIdle();
+        if (_pointers.Count > 0) EnsureAnimation();
     }
 
     private async Task RunSocketLoopAsync(CancellationToken ct)
@@ -392,7 +402,7 @@ internal sealed class OverlayForm : Form
             }
             catch (Exception ex)
             {
-                Log($"Relay connection error: {ex.GetType().Name}: {ex.Message}");
+                Log($"Relay connection error: {ex.GetType().Name}");
             }
 
             PostToUi(OnSocketDisconnected);
@@ -414,6 +424,7 @@ internal sealed class OverlayForm : Form
     private void OnSocketDisconnected()
     {
         if (_exitRequested) return;
+        HostStatus("host-offline");
         _pointers.Clear();
         _pings.Clear();
         _drawing.Clear();
@@ -473,6 +484,7 @@ internal sealed class OverlayForm : Form
             {
                 case "ready":
                     HandleReady(root);
+                    HostStatus("host-ready");
                     break;
                 case "join":
                     if (root.TryGetProperty("viewer", out var viewerEl))
@@ -618,7 +630,7 @@ internal sealed class OverlayForm : Form
 
         var color = _viewers.TryGetValue(id, out var viewer) ? viewer.Color : ColorUtil.Blurple;
         if (_pings.Count >= 48) _pings.RemoveAt(0);
-        _pings.Add(new PingState { X = x, Y = y, Color = color, StartMs = _clock.ElapsedMilliseconds, ViewerLayer = false });
+        _pings.Add(new PingState { X = x, Y = y, Color = Rainbow.Resolve(color), StartMs = _clock.ElapsedMilliseconds, ViewerLayer = false });
         EnsureAnimation();
     }
 
@@ -698,9 +710,10 @@ internal sealed class OverlayForm : Form
                 ref blend,
                 NativeMethods.ULW_ALPHA
             );
-            if (!ok && !_layerErrorLogged)
+            if (ok) _layerFailures = 0;
+            else if (++_layerFailures == 3)
             {
-                _layerErrorLogged = true;
+                HostStatus("host-render-failed");
                 Log($"UpdateLayeredWindow failed (error {Marshal.GetLastWin32Error()}).");
             }
         }
@@ -741,7 +754,7 @@ internal sealed class OverlayForm : Form
             var pointer = pair.Value;
             if (pointer.ViewerLayer) continue;
             _viewers.TryGetValue(pair.Key, out var viewer);
-            var color = viewer?.Color ?? ColorUtil.Blurple;
+            var color = Rainbow.Resolve(viewer?.Color ?? ColorUtil.Blurple);
             string name = viewer?.Name ?? "Viewer";
             float px = CaptureArea.Pixel(pointer.X, _bounds.Width);
             float py = CaptureArea.Pixel(pointer.Y, _bounds.Height);

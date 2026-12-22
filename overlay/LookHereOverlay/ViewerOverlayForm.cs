@@ -641,7 +641,7 @@ internal sealed class ViewerOverlayForm : Form
     private void ShowPing(double x, double y, System.Drawing.Color color)
     {
         if (_pings.Count >= 48) _pings.RemoveAt(0);
-        _pings.Add(new PingState { X = x, Y = y, Color = color, StartMs = _clock.ElapsedMilliseconds, ViewerLayer = true });
+        _pings.Add(new PingState { X = x, Y = y, Color = Rainbow.Resolve(color), StartMs = _clock.ElapsedMilliseconds, ViewerLayer = true });
         EnsureAnimation();
     }
 
@@ -857,6 +857,7 @@ internal sealed class ViewerOverlayForm : Form
                 changed = true;
             }
         }
+        if (_ringVisible && Rainbow.Is(_selfColor)) EnsureAnimation();
         if (changed) Draw();
     }
 
@@ -876,7 +877,7 @@ internal sealed class ViewerOverlayForm : Form
     private void RedrawStatic()
     {
         if (_exitRequested) return;
-        bool moving = _drawing.Any || _pings.Count > 0;
+        bool moving = (_ringVisible && Rainbow.Is(_selfColor)) || _drawing.Any || _pings.Count > 0;
         if (!moving)
         {
             foreach (var pointer in _pointers.Values)
@@ -899,9 +900,11 @@ internal sealed class ViewerOverlayForm : Form
         double dt = Math.Clamp(now - _lastAnimMs, 4, 50);
         _lastAnimMs = now;
 
-        bool active = false;
-        foreach (var pointer in _pointers.Values)
+        bool active = _ringVisible && Rainbow.Is(_selfColor);
+        foreach (var pair in _pointers)
         {
+            var pointer = pair.Value;
+            if (_peers.TryGetValue(pair.Key, out var info) && Rainbow.Is(info.Color)) active = true;
             double dx = pointer.TargetX - pointer.X;
             double dy = pointer.TargetY - pointer.Y;
             if (Math.Abs(dx) > MotionEpsilon || Math.Abs(dy) > MotionEpsilon)
@@ -988,14 +991,14 @@ internal sealed class ViewerOverlayForm : Form
         {
             var pointer = pair.Value;
             _peers.TryGetValue(pair.Key, out var peer);
-            var color = peer?.Color ?? ColorUtil.Blurple;
+            var color = Rainbow.Resolve(peer?.Color ?? ColorUtil.Blurple);
             string name = peer?.Name ?? "Viewer";
             Glyphs.DrawPointer(_canvas, CaptureArea.Pixel(pointer.X, _bounds.Width), CaptureArea.Pixel(pointer.Y, _bounds.Height),
                 color, name, _payload.ShowNames, _payload.Dot, scale, _bounds.Width, _bounds.Height);
         }
         if (_ringVisible)
         {
-            Glyphs.DrawSelfRing(_canvas, CaptureArea.Pixel(_selfX, _bounds.Width), CaptureArea.Pixel(_selfY, _bounds.Height), _selfColor, scale);
+            Glyphs.DrawSelfRing(_canvas, CaptureArea.Pixel(_selfX, _bounds.Width), CaptureArea.Pixel(_selfY, _bounds.Height), Rainbow.Resolve(_selfColor), scale);
         }
         PresentLayeredSurface();
     }

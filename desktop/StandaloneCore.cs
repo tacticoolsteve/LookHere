@@ -13,7 +13,8 @@ internal static class CursorColors
         ["Blue"] = "#49ACFF",
         ["Teal"] = "#25D9BE",
         ["Amber"] = "#FFBE40",
-        ["Coral"] = "#FF6868"
+        ["Coral"] = "#FF6868",
+        ["Rainbow"] = "#B49AFB"
     };
 }
 

@@ -1,3 +1,5 @@
-LookHere 0.6.3 for Windows x64
+LookHere 0.6.4 for Windows x64
 
-Record a keyboard key or mouse button for Hold To Point, Ping and Draw in Settings. Use separate bindings or share one button for Ping and Draw. Turn on Ping And Draw Without Holding Point to use either action on its own.
+Choose Rainbow under Settings > Cursor Color for a soft five-second color cycle. Pings keep their starting color and drawings leave multicolor trails. Older versions see lavender.
+
+LookHere now monitors the incoming overlay separately from watching, retries stalled connections and recovers from repeated rendering failures. Drawing reuses temporary buffers.

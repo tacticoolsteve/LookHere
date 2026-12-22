@@ -35,17 +35,28 @@ try {
     child = spawn("desktop/bin/Debug/net10.0-windows/LookHere.exe", ["--overlay"],
         { windowsHide: true, stdio: ["pipe", "pipe", "inherit"] });
     const lines = createInterface({ input: child.stdout });
-    const next = () => once(lines, "line", { signal: AbortSignal.timeout(8000) }).then(([line]) => JSON.parse(line));
-    const ready = next();
+    const input = lines[Symbol.asyncIterator]();
+    async function next() {
+        const timer = setTimeout(() => child.kill(), 8000);
+        try { return (await input.next()).value; }
+        finally { clearTimeout(timer); }
+    }
     const joined = once(sockets[1], "message", { signal: AbortSignal.timeout(8000) });
     child.stdin.write(JSON.stringify({ wsUrl, ...shared, region: area, viewer: { sessionId, viewerToken, area, cursorColor: "#FF63B4" } }) + "\n");
-    assert.deepEqual(await ready, { t: "ready", canPoint: true, codeRequired: false });
+    const statuses = [await next(), await next()];
+    assert.ok(statuses.includes("host-ready"));
+    assert.deepEqual(JSON.parse(statuses.find(s => s !== "host-ready")), { t: "ready", canPoint: true, codeRequired: false });
     assert.equal(JSON.parse((await joined)[0].data).viewer.color, "#FF63B4");
     const state = next();
     sockets[1].send(JSON.stringify({ t: "config", enabled: false }));
-    assert.equal((await state).canPoint, false);
+    assert.equal(JSON.parse(await state).canPoint, false);
     await delay(500);
     assert.equal(relay.connectionCount(), 4);
+    sockets[0].send(JSON.stringify({ t: "end" }));
+    assert.equal(await next(), "host-ended");
+    assert.equal(await next(), "host-offline");
+    sockets[1].send(JSON.stringify({ t: "config", enabled: true }));
+    assert.equal(JSON.parse(await next()).canPoint, true);
     const exited = once(child, "exit", { signal: AbortSignal.timeout(5000) });
     child.stdin.end();
     assert.equal((await exited)[0], 0);

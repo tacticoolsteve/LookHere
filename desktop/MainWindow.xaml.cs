@@ -126,7 +126,15 @@ public partial class MainWindow : Window
         foreach (var (name, color) in palette)
         {
             var button = ActionButton("", () => ChangeColor(key, name));
-            button.Background = BrushOf(color);
+            if (key == "cursorColor" && name == "Rainbow")
+            {
+                var gradient = new LinearGradientBrush { EndPoint = new Point(1, 1) };
+                string[] stops = ["#B49AFB", "#FF98C8", "#FF9393", "#FFD37A", "#65E5D1", "#80C5FF"];
+                for (int i = 0; i < stops.Length; i++)
+                    gradient.GradientStops.Add(new GradientStop(BrushOf(stops[i]).Color, i / (double)(stops.Length - 1)));
+                button.Background = gradient;
+            }
+            else button.Background = BrushOf(color);
             button.Width = button.Height = 34;
             button.Margin = new Thickness(6, 0, 0, 0);
             button.Padding = new Thickness(0);

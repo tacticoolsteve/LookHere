@@ -186,7 +186,9 @@ internal sealed partial class StandaloneManager
 
     private void OnHostWireGone(int gen, HostSession host, HostWire wire)
     {
-        if (ReferenceEquals(host.Wire, wire)) host.Wire = null;
+        if (!ReferenceEquals(host.Wire, wire)) return;
+        host.Wire = null;
+        if (host.State == "connected") OnHostSocketLost(gen, host, "disconnected");
     }
 
     private static bool IsMessageType(string json, string type)

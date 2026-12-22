@@ -59,6 +59,11 @@ internal sealed partial class StandaloneManager
     // Overlay payload and process
     // ---------------------------------------------------------------------------------------------
 
+    private DateTime _hostOverlayDeadline = DateTime.MaxValue;
+    private bool _hostOverlayReady;
+    internal static bool NeedsOverlayRecovery(bool stopping, DateTime deadline, DateTime now) =>
+        !stopping && deadline != DateTime.MaxValue && now >= deadline;
+
     private static double OptionDouble(JsonObject options, string key, double fallback)
     {
         try
@@ -166,7 +171,17 @@ internal sealed partial class StandaloneManager
             if (process != null) RequestStopOverlay(process);
             return changed;
         }
-        if (process != null && _overlayPayloadSent == desired) return changed;
+        if (process != null && _overlayPayloadSent == desired)
+        {
+            if (NeedsOverlayRecovery(_overlayStopping == process, _hostOverlayDeadline, now))
+            {
+                Install.Log("Host overlay unavailable. Restarting overlay with current session credentials.");
+                RequestStopOverlay(process);
+                _overlayNextStartAt = now.AddSeconds(2);
+                return true;
+            }
+            return changed;
+        }
         if (process != null)
         {
             // Payload changed (new session, new watch area, new options): stop the old process, start next tick.
@@ -202,12 +217,30 @@ internal sealed partial class StandaloneManager
             // the same token would evict it. Only status flags cross this pipe.
             var viewer = _viewer;
             int generation = _viewerGen;
+            var hosting = _host?.State == "connected" ? _host : null;
+            string? session = hosting?.SessionId;
             process.OutputDataReceived += (_, e) =>
             {
-                if (viewer == null || e.Data is not { Length: > 0 and <= 256 } line) return;
+                if (e.Data is not { Length: > 0 and <= 256 } line) return;
                 Post(() =>
                 {
                     if (_overlayProcess != process || _overlayStopping == process) return;
+                    if (line.StartsWith("host-", StringComparison.Ordinal))
+                    {
+                        if (hosting == null || _host != hosting || hosting.SessionId != session) return;
+                        bool ready = line == "host-ready";
+                        if (ready) _hostOverlayDeadline = DateTime.MaxValue;
+                        else if (line is "host-render-failed" or "host-ended") _hostOverlayDeadline = DateTime.UtcNow;
+                        else if (_hostOverlayReady) _hostOverlayDeadline = DateTime.UtcNow.AddSeconds(25);
+                        if (_hostOverlayReady != ready)
+                        {
+                            _hostOverlayReady = ready;
+                            Install.Log(ready ? "Host overlay connected." : "Host overlay reconnecting.");
+                            Publish();
+                        }
+                        return;
+                    }
+                    if (viewer == null) return;
                     if (line == "disconnected") OnViewerSocketError(generation, viewer);
                     else
                     {
@@ -227,6 +260,8 @@ internal sealed partial class StandaloneManager
             process.BeginOutputReadLine();
             _overlayProcess = process;
             _overlayPayloadSent = payload;
+            _hostOverlayReady = false;
+            _hostOverlayDeadline = hosting == null ? DateTime.MaxValue : DateTime.UtcNow.AddSeconds(25);
             if (viewer != null && viewer.SessionId.Length > 0 && HasWatchArea)
             {
                 viewer.State = "connecting";
@@ -270,6 +305,7 @@ internal sealed partial class StandaloneManager
     private void CleanupOverlay(Process process)
     {
         if (_overlayProcess == process) _overlayProcess = null;
+        _hostOverlayReady = false;
         bool expected = _overlayStopping == process;
         if (expected) _overlayStopping = null;
         _overlayPayloadSent = "";
