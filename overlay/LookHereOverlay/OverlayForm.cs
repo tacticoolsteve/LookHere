@@ -648,7 +648,7 @@ internal sealed class OverlayForm : Form
 
         // Keep one layered window. Translate desktop-local drawing into a small reusable
         // surface enclosing the active glyphs. Even at 4K, one cursor costs only a tile.
-        _surface = new Rectangle(0, 0, 1, 1);
+        if (idle || _bounds.IsEmpty) _surface = new Rectangle(0, 0, 1, 1);
         if (!idle && !_bounds.IsEmpty)
         {
             float s = ScaleForHeight(_bounds.Height);
@@ -664,20 +664,15 @@ internal sealed class OverlayForm : Form
             foreach (var p in _pointers.Values) Include(p.X, p.Y, _payload.ShowNames ? 250 : 48);
             foreach (var p in _pings) Include(p.X, p.Y, 48);
             _drawing.CollectBounds((x, y) => Include(x, y, 24));
-            // Bucket changing stroke bounds to avoid reallocating for every pixel.
-            int step = _drawing.Any ? 128 : 1;
-            int w = Math.Min((area.Width + step - 1) / step * step, _bounds.Width);
-            int h = Math.Min((area.Height + step - 1) / step * step, _bounds.Height);
-            _surface = new Rectangle(Math.Clamp(area.X, 0, _bounds.Width - w),
-                Math.Clamp(area.Y, 0, _bounds.Height - h), w, h);
+            _surface = LayerBitmap.Fit(_surface, area, _bounds.Size, _drawing.Any);
         }
         EnsureSurface(_surface.Width, _surface.Height);
         if (_canvas == null) return;
         _canvas.ResetTransform();
-        _canvas.Clear(Color.Transparent);
+        _bitmap!.Pixels.Clear();
         if (idle || _bounds.IsEmpty) { PresentLayeredSurface(); return; }
         _canvas.TranslateTransform(-_surface.X, -_surface.Y);
-        if (_drawing.Any) _drawing.Draw(_canvas, _clock.ElapsedMilliseconds, ScaleForHeight(_bounds.Height), _bounds.Width, _bounds.Height);
+        if (_drawing.Any) _drawing.Draw(_bitmap, _surface, _clock.ElapsedMilliseconds, ScaleForHeight(_bounds.Height), _bounds.Width, _bounds.Height);
         DrawPings(_canvas, _clock.ElapsedMilliseconds);
         DrawPointers(_canvas);
         PresentLayeredSurface();

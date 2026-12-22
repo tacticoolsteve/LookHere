@@ -1,5 +1,11 @@
 # LookHere validation
 
+## 0.6.6 on Windows x64
+
+Added raster checks for uniform brightness across rainbow joins at three ages, unchanged pixels before the first turn, and stable overlay placement when the stroke stays inside the allocated surface. The existing zigzag centerline and connected squiggle checks also pass.
+
+The same 180-point local diagnostic runs as 0.6.5 measured 18.02% of one core and 88.27 MiB while drawing with --wiggle, and 9.72% and 88.09 MiB with --zigzag. Both received all 180 frames. These are single synthetic runs. CPU readings vary with system load. The tests do not establish how smooth live Discord streaming feels on another PC.
+
 ## 0.6.5 on Windows x64
 
 Run the local benchmark described below with --wiggle or --zigzag after the executable path. Each mode sends 180 rainbow points at a nominal 32 ms interval. These are single runs with the same script and local relay. CPU is a percentage of one core during drawing. Memory is the overlay working set at the end of drawing.

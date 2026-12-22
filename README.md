@@ -73,7 +73,7 @@ If upgrading from a managed Vencord integration, quit Discord and select **Disco
 Use Windows x64, Git, Node.js 24+, the .NET 10 SDK and Inno Setup 6.
 
 ```powershell
-git clone --branch v0.6.5 https://github.com/tacticoolsteve/LookHere.git
+git clone --branch v0.6.6 https://github.com/tacticoolsteve/LookHere.git
 Set-Location LookHere
 npm ci
 npm --prefix server ci
@@ -87,4 +87,4 @@ Build artifacts and checksums are written to `release/assets`.
 
 The official relay is hosted at [lookhere-relay.onrender.com](https://lookhere-relay.onrender.com/health). To self-host automatic matching, configure `DISCORD_CLIENT_ID` and `DISCORD_BOT_TOKEN` on the relay, register `http://127.0.0.1:47800/callback` as the Discord application redirect URI, and invite the bot to the server with access to its voice channels.
 
-[Changelog](https://github.com/tacticoolsteve/LookHere/blob/v0.6.5/CHANGELOG.md) · [License](LICENSE)
+[Changelog](https://github.com/tacticoolsteve/LookHere/blob/v0.6.6/CHANGELOG.md) · [License](LICENSE)

@@ -24,6 +24,8 @@ internal sealed class TrailPoint
     public double Y;
     public long AtMs;
     public Color Tint;
+    public bool HasPrevious;
+    public double PreviousX, PreviousY;
 }
 
 /// <summary>
@@ -84,7 +86,9 @@ internal sealed class DrawingState
             _pointCount--;
         }
         if (_pointCount >= MaxPoints) EvictOldest();
-        points.Add(new TrailPoint { X = x, Y = y, AtMs = nowMs, Tint = Rainbow.Resolve(color) });
+        points.Add(new TrailPoint { X = x, Y = y, AtMs = nowMs, Tint = Rainbow.Resolve(color),
+            HasPrevious = points.Count > 0, PreviousX = points.Count > 0 ? points[^1].X : x,
+            PreviousY = points.Count > 0 ? points[^1].Y : y });
         stroke.LastAtMs = nowMs;
         _pointCount++;
     }
@@ -143,12 +147,12 @@ internal sealed class DrawingState
         return _pointCount > 0;
     }
 
-    public void Draw(Graphics graphics, long nowMs, float scale, int width, int height)
+    public void Draw(LayerBitmap layer, Rectangle surface, long nowMs, float scale, int width, int height)
     {
         foreach (var stroke in _strokes.Values)
         {
             if (stroke.Points.Count == 0) continue;
-            Glyphs.DrawTrail(graphics, stroke.Points, stroke.Color, nowMs, scale, width, height);
+            Glyphs.DrawTrail(layer, stroke.Points, stroke.Color, nowMs, scale, width, height, surface.X, surface.Y);
         }
     }
 

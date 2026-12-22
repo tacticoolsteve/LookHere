@@ -46,7 +46,7 @@ internal sealed class ViewerOverlayForm : Form
     private readonly List<PingState> _pings = new();
     private readonly DrawingState _drawing = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
-    private readonly System.Windows.Forms.Timer _animTimer;
+    private bool _animating;
     private readonly System.Windows.Forms.Timer _inputTimer;
     private readonly SemaphoreSlim _sendGate = new(1, 1);
 
@@ -109,10 +109,13 @@ internal sealed class ViewerOverlayForm : Form
         BackColor = Color.Black;
         Text = "LookHere Viewer Overlay";
 
-        _animTimer = new System.Windows.Forms.Timer { Interval = 16 };
-        _animTimer.Tick += (_, _) => OnAnimationTick();
         _inputTimer = new System.Windows.Forms.Timer { Interval = 16 };
-        _inputTimer.Tick += (_, _) => OnInputTick();
+        _inputTimer.Tick += (_, _) =>
+        {
+            // Render the freshly sampled cursor and ink in the same frame.
+            OnInputTick();
+            if (_animating && !_exitRequested && IsHandleCreated) OnAnimationTick();
+        };
     }
 
     protected override CreateParams CreateParams
@@ -161,9 +164,8 @@ internal sealed class ViewerOverlayForm : Form
     {
         _exitRequested = true;
         try { _cts.Cancel(); } catch { /* ignore */ }
-        _animTimer.Stop();
+        _animating = false;
         _inputTimer.Stop();
-        _animTimer.Dispose();
         _inputTimer.Dispose();
         _canvas?.Dispose();
         _bitmap?.Dispose();
@@ -343,7 +345,7 @@ internal sealed class ViewerOverlayForm : Form
         _drawing.Clear();
         _pointers.Clear();
         _pings.Clear();
-        _animTimer.Stop();
+        _animating = false;
         Draw();
     }
 
@@ -668,7 +670,7 @@ internal sealed class ViewerOverlayForm : Form
         _pings.Clear();
         _drawing.Clear();
         StopLocalDrawing();
-        _animTimer.Stop();
+        _animating = false;
         Draw();
     }
 
@@ -867,7 +869,7 @@ internal sealed class ViewerOverlayForm : Form
             }
         }
         if (_ringVisible && Rainbow.Is(_selfColor)) EnsureAnimation();
-        if (changed && !_animTimer.Enabled) Draw();
+        if (changed && !_animating) Draw();
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -878,9 +880,9 @@ internal sealed class ViewerOverlayForm : Form
 
     private void EnsureAnimation()
     {
-        if (_animTimer.Enabled) return;
+        if (_animating) return;
         _lastAnimMs = _clock.ElapsedMilliseconds;
-        _animTimer.Start();
+        _animating = true;
     }
 
     private void RedrawStatic()
@@ -899,7 +901,7 @@ internal sealed class ViewerOverlayForm : Form
             }
         }
         if (moving) EnsureAnimation();
-        else _animTimer.Stop();
+        else _animating = false;
         Draw();
     }
 
@@ -935,7 +937,7 @@ internal sealed class ViewerOverlayForm : Form
         }
         if (_drawing.Prune(now)) active = true;
         Draw();
-        if (!active && _pings.Count == 0 && !_drawing.Any) _animTimer.Stop();
+        if (!active && _pings.Count == 0 && !_drawing.Any) _animating = false;
     }
 
     private void EnsureSurface(int width, int height)
@@ -961,7 +963,7 @@ internal sealed class ViewerOverlayForm : Form
         if (!IsHandleCreated) return;
         _drawing.Prune(_clock.ElapsedMilliseconds);
         bool idle = _pointers.Count == 0 && _pings.Count == 0 && !_ringVisible && !_drawing.Any;
-        _surface = new Rectangle(0, 0, 1, 1);
+        if (idle || _bounds.IsEmpty) _surface = new Rectangle(0, 0, 1, 1);
         if (!idle && !_bounds.IsEmpty)
         {
             float s = ScaleForHeight(_bounds.Height);
@@ -977,22 +979,17 @@ internal sealed class ViewerOverlayForm : Form
             foreach (var p in _pings) Include(CaptureArea.Pixel(p.X, _bounds.Width), CaptureArea.Pixel(p.Y, _bounds.Height), 48);
             if (_ringVisible) Include(CaptureArea.Pixel(_selfX, _bounds.Width), CaptureArea.Pixel(_selfY, _bounds.Height), 40);
             _drawing.CollectBounds((x, y) => Include(CaptureArea.Pixel(x, _bounds.Width), CaptureArea.Pixel(y, _bounds.Height), 24));
-            // Bucket changing stroke bounds to avoid reallocating for every pixel.
-            int step = _drawing.Any ? 128 : 1;
-            int w = Math.Min((area.Width + step - 1) / step * step, _bounds.Width);
-            int h = Math.Min((area.Height + step - 1) / step * step, _bounds.Height);
-            _surface = new Rectangle(Math.Clamp(area.X, 0, _bounds.Width - w),
-                Math.Clamp(area.Y, 0, _bounds.Height - h), w, h);
+            _surface = LayerBitmap.Fit(_surface, area, _bounds.Size, _drawing.Any);
         }
         EnsureSurface(_surface.Width, _surface.Height);
         if (_canvas == null) return;
         _canvas.ResetTransform();
-        _canvas.Clear(Color.Transparent);
+        _bitmap!.Pixels.Clear();
         if (idle || _bounds.IsEmpty) { PresentLayeredSurface(); return; }
         _canvas.TranslateTransform(-_surface.X, -_surface.Y);
         float scale = ScaleForHeight(_bounds.Height);
         long now = _clock.ElapsedMilliseconds;
-        if (_drawing.Any) _drawing.Draw(_canvas, now, scale, _bounds.Width, _bounds.Height);
+        if (_drawing.Any) _drawing.Draw(_bitmap, _surface, now, scale, _bounds.Width, _bounds.Height);
         foreach (var ping in _pings)
         {
             long age = now - ping.StartMs;
