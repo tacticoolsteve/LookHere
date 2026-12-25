@@ -1,5 +1,14 @@
 # LookHere validation
 
+## 0.6.10 on Windows x64
+
+- `npm test`: 47 relay tests pass. The relay itself did not change.
+- `npm run test:standalone`: passes. In all 18 scenarios of `scripts/test-recovery.mjs`, two people point at each other without clicking Watch. Two scenarios are new. A removed friend stays removed through a new stream and a restart until Watch is clicked. Stop Watching holds until Watch Again or another channel.
+- `npm run test:windows`: 117 checks pass. New ones cover the startup entry, also when it is switched off in Windows or its program was moved.
+- An isolated copy, started with `--startup` like Windows does, showed no window for 6 seconds and was at work. Opening LookHere again showed the window. Exiting without ever opening the window ended the program.
+- `scripts/package.ps1 -TestSetup`: passes.
+- Not verified: a real Windows sign-in, a real Discord call between two PCs, and video detection in a live Discord window.
+
 ## 0.6.9 on Windows x64
 
 - On December 22, 2026 the public relay answered every lobby request with `discord_unavailable`, also after restarts. With the new log it showed why: Discord answered the sign-in check with HTTP 429 and asked the relay to wait 2,366 seconds. That was the first check of a freshly started relay. The same request from a home connection got an answer at once. Render states that its outgoing addresses are shared by other services in the region.

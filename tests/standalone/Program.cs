@@ -40,11 +40,10 @@ try
         {
             if (monitor)
             {
-                if (s.ViewerActive) throw new Exception("Joined without an explicit choice");
-                manager.WatchOwner("B");
-                manager.WatchOwner("C");
                 switched = removed = false;
                 await Task.Delay(700);
+                if (!manager.Snapshot.SelectedOwners.Order().SequenceEqual(["B", "C"]))
+                    throw new Exception("Everyone who streams should be watched without a click");
                 if (manager.Snapshot.ViewerWatching || manager.Snapshot.ViewerStatus != "focus")
                     throw new Exception("A viewer token was requested before Discord showed the video");
             }

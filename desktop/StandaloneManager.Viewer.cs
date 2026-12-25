@@ -287,6 +287,7 @@ internal sealed partial class StandaloneManager
         {
             // A choice never carries over to people in another channel.
             ForgetWatch();
+            _autoWatchPausedFor = "";
             _watchChannel = channel;
             if (_manualWatch == null) _focus = null;
         }
@@ -547,6 +548,7 @@ internal sealed partial class StandaloneManager
     public void UnwatchOwner(string userId) => Post(() =>
     {
         if (!_selectedOwners.Remove(userId)) return;
+        _removedOwners.Add(userId);
         if (_preferredOwner == userId)
         {
             _focus = null;
@@ -563,6 +565,7 @@ internal sealed partial class StandaloneManager
     {
         if (_lobby == null || _userId == null || Standalone.PickStream(_lobby, _userId, userId) is not LobbyStream stream) return;
         _nextLobbyAt = DateTime.MinValue;
+        _removedOwners.Remove(userId);
         if (_watchMode == "monitor")
         {
             _selectedOwners.Add(userId);

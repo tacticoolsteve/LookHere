@@ -396,10 +396,42 @@ static class Install
         }
     }
 
+    /// <summary>Tests use their own key.</summary>
+    internal static string StartupKey = @"Software\Microsoft\Windows\CurrentVersion";
+    // Task Manager and Windows Settings keep their own switch here. An odd first byte means off.
+    static string ApprovedKey => StartupKey + @"\Explorer\StartupApproved\Run";
+
     public static void Startup(bool enable)
     {
-        using var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
-        if (enable) key.SetValue("LookHere", "\"" + Environment.ProcessPath + "\" --startup");
+        using var key = Registry.CurrentUser.CreateSubKey(StartupKey + @"\Run");
+        if (enable)
+        {
+            key.SetValue("LookHere", "\"" + Environment.ProcessPath + "\" --startup");
+            using var approved = Registry.CurrentUser.OpenSubKey(ApprovedKey, true);
+            approved?.DeleteValue("LookHere", false);
+        }
         else key.DeleteValue("LookHere", false);
+    }
+
+    /// <summary>What Windows will really do at the next sign-in.</summary>
+    public static bool StartsWithWindows()
+    {
+        using var approved = Registry.CurrentUser.OpenSubKey(ApprovedKey);
+        if (approved?.GetValue("LookHere") is byte[] { Length: > 0 } state && (state[0] & 1) == 1) return false;
+        return StartupTarget() is string target && File.Exists(target);
+    }
+
+    /// <summary>Points the entry to this LookHere if it is missing or its program was moved. Leaves the switch in Windows alone.</summary>
+    public static void RepairStartup()
+    {
+        if (StartupTarget() is string target && File.Exists(target)) return;
+        using var key = Registry.CurrentUser.CreateSubKey(StartupKey + @"\Run");
+        key.SetValue("LookHere", "\"" + Environment.ProcessPath + "\" --startup");
+    }
+
+    static string? StartupTarget()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(StartupKey + @"\Run");
+        return key?.GetValue("LookHere") is string command && command.Split('"') is [_, var path, ..] ? path : null;
     }
 }

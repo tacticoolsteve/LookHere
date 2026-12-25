@@ -62,7 +62,7 @@ static class Test
         var release = Release.Parse(File.ReadAllBytes("release/assets/manifest.json"));
         var appBytes = File.ReadAllBytes("release/bundle/LookHere.exe");
         Updates.Verify(appBytes, release.Components["launcher"].Sha256);
-        Assert(Updates.Names.Count == 1 && release.Version == "0.6.9"
+        Assert(Updates.Names.Count == 1 && release.Version == "0.6.10"
             && Directory.GetFiles("release/bundle").Length == 1, "one app, no plugin or separate overlay");
         appBytes[0] ^= 1;
         try { Updates.Verify(appBytes, release.Components["launcher"].Sha256); throw new Exception("Bad hash accepted"); }
@@ -84,6 +84,33 @@ static class Test
             try { using var batch = new FileBatch(); batch.Text(Install.Overlay, "new"); batch.Text(Install.Patcher, "next"); throw new Exception("locked write"); }
             catch (IOException) { Assert(File.ReadAllText(Install.Overlay) == "old", "locked file rollback"); }
         }
+        Install.StartupKey = @"Software\LookHere-Test-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            using var hive = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(Install.StartupKey);
+            using var run = hive.CreateSubKey("Run");
+            using var approved = hive.CreateSubKey(@"Explorer\StartupApproved\Run");
+            string Entry() => run.GetValue("LookHere")?.ToString() ?? "";
+            string own = "\"" + Environment.ProcessPath + "\" --startup";
+            Assert(!Install.StartsWithWindows(), "no startup entry");
+            Install.Startup(true);
+            Assert(Install.StartsWithWindows() && Entry() == own, "startup entry");
+            approved.SetValue("LookHere", new byte[] { 3, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8 });
+            Install.RepairStartup();
+            Assert(!Install.StartsWithWindows(), "startup switched off in Windows is shown and respected");
+            Install.Startup(true);
+            Assert(Install.StartsWithWindows() && approved.GetValue("LookHere") == null, "turning startup on also turns it on in Windows");
+            run.SetValue("LookHere", "\"" + Path.Combine(temp, "moved", "LookHere.exe") + "\" --startup");
+            Assert(!Install.StartsWithWindows(), "a moved program does not start");
+            Install.RepairStartup();
+            Assert(Install.StartsWithWindows() && Entry() == own, "startup entry follows a moved program");
+            run.SetValue("LookHere", "\"" + file + "\" --startup");
+            Install.RepairStartup();
+            Assert(Entry().Contains(file), "a second copy leaves the entry alone");
+            Install.Startup(false);
+            Assert(!Install.StartsWithWindows() && Entry() == "", "startup off");
+        }
+        finally { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(Install.StartupKey, false); }
         Install.Uninstall();
         Assert(File.ReadAllText(file) == "fixture" && !File.Exists(Install.Overlay) && !File.Exists(Install.Patcher)
             && File.ReadAllText(Install.Config) == originalSettings, "legacy cleanup preserves unrelated Discord");
@@ -264,10 +291,10 @@ static class Test
             && Standalone.InstructionText(null, false) == "Hold Left Shift To Point · Middle Click To Ping", "drawing instruction text reflects the hotkey and setting");
         Assert(UpdateCard.For(false, false, null) == new UpdateCardContent("Check For Updates", null, true, false)
             && UpdateCard.For(true, false, null) == new UpdateCardContent("Checking For Updates...", null, false, false)
-            && UpdateCard.For(true, true, "0.6.9") == new UpdateCardContent("Checking For Updates...", null, false, false)
-            && UpdateCard.For(false, true, "0.6.9") == new UpdateCardContent("Update Now", "v0.6.9", false, true)
+            && UpdateCard.For(true, true, "0.6.10") == new UpdateCardContent("Checking For Updates...", null, false, false)
+            && UpdateCard.For(false, true, "0.6.10") == new UpdateCardContent("Update Now", "v0.6.10", false, true)
             && UpdateCard.For(false, true, null) == new UpdateCardContent("Check For Updates", null, true, false)
-            && UpdateCard.For(false, false, "0.6.9") == new UpdateCardContent("Check For Updates", null, true, false), "update card states");
+            && UpdateCard.For(false, false, "0.6.10") == new UpdateCardContent("Check For Updates", null, true, false), "update card states");
         var trails = new DrawingState();
         var trailColor = Color.FromArgb(0x25, 0xD9, 0xBE);
         trails.Add("a:1", "a", trailColor, 0.25, 0.5, 1000);

@@ -15,7 +15,8 @@ static class Program
             if (args is ["--swap", var pid, var hash]) { Updates.Swap(int.Parse(pid), hash); return 0; }
             if (args is ["--remove"]) { Install.Uninstall(true); return 0; }
             using var mutex = new Mutex(true, @"Local\LookHereLauncher", out var owner);
-            if (!owner) { EventWaitHandle.OpenExisting(@"Local\LookHereShow").Set(); return 0; }
+            using var show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\LookHereShow");
+            if (!owner) { show.Set(); return 0; }
             Directory.CreateDirectory(Install.Root);
             System.Windows.Forms.Application.SetHighDpiMode(System.Windows.Forms.HighDpiMode.PerMonitorV2);
             var app = new Application();
@@ -42,8 +43,14 @@ static class Program
                 return 0;
             }
 #endif
-            using var show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\LookHereShow");
             ThreadPool.RegisterWaitForSingleObject(show, (_, _) => window.Dispatcher.InvokeAsync(window.Restore), null, -1, false);
+            if (window.StartsInTray(args))
+            {
+                // Windows may start LookHere behind the lock screen, where a window is not drawn. Nothing waits for that.
+                new System.Windows.Interop.WindowInteropHelper(window).EnsureHandle();
+                window.Dispatcher.InvokeAsync(() => window.Begin(args));
+                return app.Run();
+            }
             window.ContentRendered += Ready;
             void Ready(object? sender, EventArgs e)
             {

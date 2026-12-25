@@ -174,6 +174,8 @@ internal sealed partial class StandaloneManager : IDisposable
     // cannot tell whose video it shows, so it waits less for a friend to come back.
     private static readonly TimeSpan WatchMemory = TimeSpan.FromMinutes(30), RegionWatchMemory = TimeSpan.FromMinutes(2);
     private readonly Dictionary<string, string> _watchNames = new(StringComparer.Ordinal);
+    /// <summary>Friends you removed. They are not watched again by themselves while you stay in this channel.</summary>
+    private readonly HashSet<string> _removedOwners = new(StringComparer.Ordinal);
     private string _watchChannel = "", _watchSaved = "";
     private DateTime _watchSeenAt = DateTime.MinValue, _watchSavedAt = DateTime.MinValue;
     private bool _inviteOnly;
@@ -424,19 +426,24 @@ internal sealed partial class StandaloneManager : IDisposable
             if (_viewer != null) Install.Log("Viewer paused. Discord video not found" + (_focusMissingWhy.Length > 0 ? " (" + _focusMissingWhy + ")." : "."));
         }
 
-        if (_lobby != null && ChosenOwners().Any(id => Standalone.IsStreaming(_lobby, id)))
+        dirty |= WatchNewStreams();
+        if (_lobby != null && (_removedOwners.Count > 0 || _autoWatchPausedFor.Length > 0 || ChosenOwners().Any(id => Standalone.IsStreaming(_lobby, id))))
         {
             _watchSeenAt = now;
             SaveWatch();
         }
         if (!_autoLobby || _pluginActiveCached || now - _watchSeenAt > (_watchMode == "region" ? RegionWatchMemory : WatchMemory))
+        {
             ForgetWatch();
+            _autoWatchPausedFor = "";
+        }
         else if (_lobby != null && _watchMode == "monitor" && _manualWatch == null)
         {
             if (!_selectedOwners.Contains(_preferredOwner) || !Standalone.IsStreaming(_lobby, _preferredOwner))
             {
                 // Point at another chosen friend who is live. Otherwise keep waiting for this one.
-                string next = _selectedOwners.FirstOrDefault(id => Standalone.IsStreaming(_lobby, id))
+                string next = _selectedOwners.Where(id => Standalone.IsStreaming(_lobby, id))
+                        .OrderBy(id => Standalone.PickStream(_lobby, _userId ?? "", id)?.Ready == false).FirstOrDefault()
                     ?? (_selectedOwners.Contains(_preferredOwner) ? _preferredOwner : _selectedOwners.FirstOrDefault() ?? "");
                 if (next != _preferredOwner)
                 {
@@ -736,6 +743,7 @@ internal sealed partial class StandaloneManager : IDisposable
     public void StopViewer() => Post(() =>
     {
         string sig = AutoStreamSignature();
+        var stopped = ChosenOwners().Concat(_lobby?.Streams.Select(s => s.UserId) ?? []).Concat(_removedOwners).ToArray();
         if (_viewer != null) StopViewerSession(_viewer);
         _manualWatch = null;
         _viewerNotice = null;
@@ -743,8 +751,14 @@ internal sealed partial class StandaloneManager : IDisposable
         _codeError = null;
         _verifyBusy = false;
         ForgetWatch();
-        // Only Discord Focus picks streams by itself. The other modes wait for the next Watch click.
-        if (sig.Length > 0 && _watchMode == "focus") _autoWatchPausedFor = sig;
+        // Nothing is watched by itself until the next Watch click or another channel.
+        _autoWatchPausedFor = sig.Length > 0 ? sig : _watchMode == "focus" ? "" : _watchChannel;
+        if (_watchMode != "focus" && _watchChannel.Length > 0)
+        {
+            _removedOwners.UnionWith(stopped);
+            _watchSeenAt = DateTime.UtcNow;
+            SaveWatch();
+        }
         _focus = null;
         Publish();
     });
@@ -768,6 +782,7 @@ internal sealed partial class StandaloneManager : IDisposable
             return;
         }
         if (_watchMode == "monitor") _selectedOwners.Add(next.UserId);
+        _removedOwners.Remove(next.UserId);
         _preferredOwner = next.UserId;
         RememberWatch(next);
         _focus = null;
@@ -784,6 +799,7 @@ internal sealed partial class StandaloneManager : IDisposable
         if (_viewer != null) StopViewerSession(_viewer);
         _viewerGrant = null;
         _nextLobbyAt = DateTime.MinValue;
+        if (_autoWatchPausedFor.Length > 0) _removedOwners.Clear();
         _autoWatchPausedFor = "";
         _viewerNotice = null;
         _viewerNoticeRetrying = false;
@@ -804,6 +820,32 @@ internal sealed partial class StandaloneManager : IDisposable
     private IEnumerable<string> ChosenOwners() =>
         _watchMode == "monitor" ? _selectedOwners : _preferredOwner.Length > 0 ? [_preferredOwner] : [];
 
+    /// <summary>
+    /// Watches everyone who streams in your voice channel, except friends you removed. A fixed region shows only one
+    /// video, so there it has to be clear whose it is.
+    /// </summary>
+    private bool WatchNewStreams()
+    {
+        if (!_autoLobby || _pluginActiveCached || _lobby == null || _userId == null || _manualWatch != null
+            || _autoWatchPausedFor.Length > 0 || _watchMode == "focus") return false;
+        var live = _lobby.Streams.Where(s => s.UserId != _userId && Standalone.IsStreaming(_lobby, s.UserId)).ToArray();
+        if (_watchMode == "region")
+        {
+            if (_preferredOwner.Length > 0 || live.Length != 1 || _removedOwners.Contains(live[0].UserId)) return false;
+            _preferredOwner = live[0].UserId;
+            RememberWatch(live[0]);
+            return true;
+        }
+        bool added = false;
+        foreach (var stream in live)
+        {
+            if (_removedOwners.Contains(stream.UserId) || !_selectedOwners.Add(stream.UserId)) continue;
+            RememberWatch(stream);
+            added = true;
+        }
+        return added;
+    }
+
     private void RememberWatch(LobbyStream stream)
     {
         _watchNames[stream.UserId] = stream.Name;
@@ -814,6 +856,7 @@ internal sealed partial class StandaloneManager : IDisposable
     private void ForgetWatch()
     {
         _selectedOwners.Clear();
+        _removedOwners.Clear();
         _preferredOwner = "";
         _watchNames.Clear();
         SaveWatch();
@@ -826,15 +869,18 @@ internal sealed partial class StandaloneManager : IDisposable
     private void SaveWatch(bool closing = false)
     {
         var chosen = ChosenOwners().ToArray();
-        string key = chosen.Length == 0 ? "" : _watchChannel + "|" + string.Join(",", chosen);
-        bool renew = chosen.Length > 0 && (closing || _watchSeenAt - _watchSavedAt > TimeSpan.FromMinutes(1));
+        bool nothing = chosen.Length == 0 && _removedOwners.Count == 0;
+        string key = nothing ? "" : _watchChannel + "|" + string.Join(",", chosen) + "|" + string.Join(",", _removedOwners);
+        bool renew = !nothing && (closing || _watchSeenAt - _watchSavedAt > TimeSpan.FromMinutes(1));
         if (key == _watchSaved && !renew) return;
         _watchSaved = key;
         _watchSavedAt = _watchSeenAt;
-        SavePref("watching", chosen.Length == 0 ? null : new JsonObject
+        JsonArray List(IEnumerable<string> ids) => new(ids.Select(id => (JsonNode)JsonValue.Create(id)!).ToArray());
+        SavePref("watching", nothing ? null : new JsonObject
         {
             ["channel"] = _watchChannel,
-            ["owners"] = new JsonArray(chosen.Select(id => (JsonNode)JsonValue.Create(id)!).ToArray()),
+            ["owners"] = List(chosen),
+            ["removed"] = List(_removedOwners),
             ["at"] = new DateTimeOffset(_watchSeenAt, TimeSpan.Zero).ToUnixTimeMilliseconds()
         });
     }
@@ -847,14 +893,17 @@ internal sealed partial class StandaloneManager : IDisposable
             || saved["owners"] is not JsonArray list) return;
         long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         if (at > now + 60000 || at < now - WatchMemory.TotalMilliseconds) return;
-        var owners = list.OfType<JsonValue>().Select(v => v.TryGetValue(out string? id) ? id : "").Where(id => id.Length > 0).ToArray();
-        if (owners.Length == 0) return;
+        static string[] Ids(JsonArray? ids) =>
+            ids?.OfType<JsonValue>().Select(v => v.TryGetValue(out string? id) ? id : "").Where(id => id.Length > 0).ToArray() ?? [];
+        var owners = Ids(list);
+        _removedOwners.UnionWith(Ids(saved["removed"] as JsonArray));
+        if (owners.Length == 0 && _removedOwners.Count == 0) return;
         // Only used if you are still in the same channel. OnLobby checks that before anything is watched.
         _watchChannel = channel;
         _watchSeenAt = _watchSavedAt = DateTimeOffset.FromUnixTimeMilliseconds(at).UtcDateTime;
-        _preferredOwner = owners[0];
+        _preferredOwner = owners.FirstOrDefault() ?? "";
         if (_watchMode == "monitor") _selectedOwners.UnionWith(owners);
-        _watchSaved = channel + "|" + string.Join(",", ChosenOwners());
+        _watchSaved = channel + "|" + string.Join(",", ChosenOwners()) + "|" + string.Join(",", _removedOwners);
     }
 
     // ---------------------------------------------------------------------------------------------

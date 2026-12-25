@@ -74,6 +74,8 @@ static class Driver
                 switch (words[0])
                 {
                     case "watch": manager.WatchOwner(words[1]); break;
+                    case "remove": manager.UnwatchOwner(words[1]); break;
+                    case "watch-again": manager.RetryViewer(); break;
                     case "video": video = words[1]; break;
                     case "miss": missed = int.Parse(words[1]); break;
                     case "move": place = place with { X = place.X + int.Parse(words[1]) }; break;

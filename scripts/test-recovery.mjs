@@ -163,7 +163,7 @@ class Person {
 async function call(t, { blocked = false } = {}) {
     const voice = new Map(Object.values(PEOPLE).map(({ id }) => [id, { user_id: id, channel_id: CHANNEL, self_stream: true }]));
     const gateway = await startGateway(() => ({
-        id: GUILD, name: "Friends", channels: [{ id: CHANNEL, type: 2, name: "Voice" }], voice_states: [...voice.values()]
+        id: GUILD, name: "Friends", channels: [{ id: CHANNEL, type: 2, name: "Voice" }, { id: "900003", type: 2, name: "Other" }], voice_states: [...voice.values()]
     }));
     // People whose next voice check gets the answer "not in a call".
     const identify = token => ({ id: PEOPLE[token[0]].id, username: PEOPLE[token[0]].name, handle: PEOPLE[token[0]].name.toLowerCase() });
@@ -206,9 +206,8 @@ async function call(t, { blocked = false } = {}) {
     });
     await Promise.all([a, b].map(async person => {
         await person.start(world.port);
-        // The only clicks in these tests: choose the friend and enlarge their stream.
+        // The only click in these tests: enlarge the friend's stream in Discord.
         await person.until(s => s.sharing && s.live.includes(person.friend.id), "shares and sees the friend's stream");
-        person.does("watch " + person.friend.id);
         person.does("video " + person.friend.name.toLowerCase());
     }));
     world.connected = timeoutMs => Promise.all([a, b].map(person => person.until(() => person.connected, "shares and points", timeoutMs)));
@@ -419,6 +418,47 @@ describe("recovering without a click", { concurrency: Math.max(3, availableParal
         // Watching must renew the saved time. Otherwise a crash late in a long call would lose the choice.
         const { watching } = JSON.parse(await readFile(file, "utf8"));
         assert.ok(Date.now() - watching.at < 60000, "the saved choice counts as recent again");
+    });
+
+    test("a removed friend stays removed until you click Watch", async t => {
+        const world = await call(t), { a, b } = world;
+        a.does("remove " + b.id);
+        await a.until(s => s.chosen.length === 0 && s.pointingAt === null, "stops watching", 5000);
+        let since = a.history.length;
+        const nobody = what => {
+            assert.ok(a.history.slice(since).every(s => s.chosen.length === 0 && s.pointingAt === null), what);
+            since = a.history.length;
+        };
+        world.voice(b, { self_stream: false });
+        await a.until(s => !s.live.includes(b.id), "sees the stream end");
+        world.voice(b, { self_stream: true });
+        await a.until(s => s.live.includes(b.id), "sees the new stream");
+        await delay(6000);
+        nobody("a new stream of a removed friend is left alone");
+        await a.stop();
+        await a.start(world.port);
+        since = 0;
+        a.does("video " + b.name.toLowerCase());
+        await a.until(s => s.sharing && s.live.includes(b.id), "is back", 15000);
+        await delay(6000);
+        nobody("a restart keeps the friend removed");
+        a.does("watch " + b.id);
+        await world.connected();
+    });
+
+    test("Stop Watching holds until Watch Again or the next call", async t => {
+        const world = await call(t), { a, b } = world;
+        a.does("stop-watching");
+        await a.until(s => s.chosen.length === 0 && s.pointingAt === null, "stops watching", 5000);
+        const since = a.history.length;
+        await delay(6000);
+        assert.ok(a.history.slice(since).every(s => s.chosen.length === 0), "nothing is watched by itself");
+        a.does("watch-again");
+        await world.connected();
+        a.does("stop-watching");
+        await a.until(s => s.chosen.length === 0, "stops watching", 5000);
+        for (const person of [a, b]) world.voice(person, { channel_id: "900003" });
+        await world.connected(45000);
     });
 
     test("a friend who stops watching leaves the list by the relay's next check", async t => {

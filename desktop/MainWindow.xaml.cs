@@ -436,7 +436,7 @@ public partial class MainWindow : Window
         Appearance();
         var box = Card();
         Pointer();
-        Toggle(box, "Start LookHere With Windows", Flag("startup"), b => Preference("startup", b));
+        Toggle(box, "Start LookHere With Windows", Install.StartsWithWindows(), b => Preference("startup", b));
         Toggle(box, "Keep LookHere In The System Tray When Closed", Flag("tray"), b => Preference("tray", b));
         box = Card();
         Row(box, "Diagnostics", "Launcher and overlay logs are stored locally.", ActionButton("Open Logs", () => Process.Start(new ProcessStartInfo(Install.Root) { UseShellExecute = true })));
@@ -451,9 +451,11 @@ public partial class MainWindow : Window
         Notice.ToolTip = Notice.Text;
     }
 
+    public bool StartsInTray(string[] args) => args.Contains("--startup") && Flag("tray");
+
     public void Begin(string[] args)
     {
-        if (args.Contains("--startup") && Flag("tray")) Hide();
+        try { if (Flag("startup")) Install.RepairStartup(); } catch (Exception ex) { Install.Log("Start with Windows: " + ex.Message); }
         rolledBack = args.Contains("--rollback");
         if (rolledBack) Notice.Text = "Launcher update failed. Restored the previous build.";
         if (!args.Contains("--updated")) try { File.Delete(Path.Combine(Install.App, "LookHereUpdater.exe")); } catch (IOException) { }
