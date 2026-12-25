@@ -10,6 +10,13 @@ $helper=Join-Path $path "LookHereUpdater.exe"
 $stage=Join-Path $path "LookHere.next"
 $new="release/bundle/LookHere.exe"
 $hash=(Get-FileHash $new).Hash
+# Windows can hold a program's file for a moment after the program has ended.
+function Wait-Unused([string]$File) {
+    for ($i=0; Test-Path $File; $i++) {
+        try { [IO.File]::Open($File,"Open","ReadWrite","None").Dispose(); return }
+        catch { if ($i -ge 50) { throw }; Start-Sleep -Milliseconds 200 }
+    }
+}
 $oldLocal=$env:LOCALAPPDATA
 $oldRoaming=$env:APPDATA
 try {
@@ -18,6 +25,7 @@ try {
     $tests=@("success","interrupted","failed-launch")
     if ($From) { $tests=@("from-published")+$tests }
     foreach ($test in $tests) {
+        foreach ($file in $exe,$helper,$stage) { Wait-Unused $file }
         Copy-Item $(if ($test -eq "from-published") {$From} else {$new}) $helper -Force
         Copy-Item $new $stage -Force
         $digest=$hash
