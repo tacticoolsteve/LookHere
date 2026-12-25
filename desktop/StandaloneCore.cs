@@ -249,13 +249,17 @@ internal static class Standalone
     public static LobbyStream? PickStream(LobbyInfo lobby, string selfId, string? preferredUserId) =>
         preferredUserId == selfId ? null : FindStream(lobby, preferredUserId);
 
-    public static LobbyStream? NextStream(LobbyInfo lobby, string selfId, string? currentUserId)
+    /// <summary>
+    /// Whether a video counts for the Monitor setting. 0 is automatic: every place counts, also across two monitors.
+    /// So does a chosen monitor that is not connected at the moment.
+    /// </summary>
+    public static bool OnMonitor(Area video, int monitor, IReadOnlyList<Area> monitors)
     {
-        var candidates = lobby.Streams.Where(s => s.UserId != selfId).ToList();
-        if (candidates.Count == 0) return null;
-        int index = candidates.FindIndex(s => s.UserId == currentUserId);
-        return candidates[(index + 1) % candidates.Count];
+        if (monitor < 1 || monitor > monitors.Count) return true;
+        var screen = monitors[monitor - 1];
+        return video.X >= screen.X && video.Y >= screen.Y && video.Right <= screen.Right && video.Bottom <= screen.Bottom;
     }
+
 }
 
 internal sealed record FocusedTile(long Hwnd, string Name, Area Bounds)

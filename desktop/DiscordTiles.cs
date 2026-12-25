@@ -102,8 +102,7 @@ internal static class DiscordTiles
         while (!ct.IsCancellationRequested)
         {
             var s = manager.Snapshot;
-            bool active = (s.WatchMode == "monitor" && s.ViewerActive) || s.WatchMode == "focus" && (s.ViewerMode == "manual" ||
-                (s.AutoLobby && !s.PluginActive && s.OtherStreams.Count > 0));
+            bool active = s.ViewerActive;
             try
             {
                 var hwnd = GetForegroundWindow();

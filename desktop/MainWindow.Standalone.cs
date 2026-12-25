@@ -9,17 +9,17 @@ public partial class MainWindow
 {
     // Controls on the Standalone page that change while the page stays open.
     TextBlock? sAccount, sLobbyText, sLobbyHint, sMessage, sHostDetail, sHostCode, sInviteCode, sViewers;
-    TextBlock? sShareWindowText, sShareRegionText, sWatchStatus, sWatchError, sWatchRegionText;
+    TextBlock? sShareWindowText, sWatchStatus, sWatchError;
     Button? sDisconnectButton;
-    TextBlock? sPluginNote, sInviteHint, sShareNote;
+    TextBlock? sPluginNote, sInviteHint;
     Button? sSignButton, sHostButton, sManualShareButton, sCopyCodeButton, sCopyInviteButton, sStopWatchButton, sRetryWatchButton;
-    Button? sUnlockCodeButton, sClearPointersButton, sNextStreamButton;
+    Button? sUnlockCodeButton, sClearPointersButton;
     CheckBox? sAutoToggle, sInviteOnlyToggle;
-    ComboBox? sShareModeCombo, sShareMonitorCombo, sWatchModeCombo, sWatchMonitorCombo;
+    ComboBox? sShareCombo, sWatchMonitorCombo;
     TextBox? sManualCodeBox, sInviteBox;
     StackPanel? sStreamsPanel, sInviteUnlockRow, sWatchButtonsRow;
-    DockPanel? sManualCodeRow, sInviteRow, sShareMonitorRow, sShareWindowRow, sShareRegionRow;
-    DockPanel? sWatchMonitorRow, sWatchRegionRow, sLiveRow;
+    DockPanel? sManualCodeRow, sInviteRow, sShareWindowRow;
+    DockPanel? sLiveRow;
     TextBlock? sAccountTitle;
     Border? sAccountAvatar;
     StackPanel? sIncoming;
@@ -124,21 +124,12 @@ public partial class MainWindow
         return screens.Select((s, i) => $"{i + 1}    {s.Bounds.Width} × {s.Bounds.Height}{(s.Primary ? "   main" : "")}").ToArray();
     }
 
-    static System.Drawing.Rectangle MonitorBounds(int index)
-    {
-        var screens = Forms.Screen.AllScreens
-            .OrderByDescending(s => s.Primary).ThenBy(s => s.Bounds.X).ThenBy(s => s.Bounds.Y).ToArray();
-        if (screens.Length == 0) return new System.Drawing.Rectangle(0, 0, 1280, 720);
-        return screens[Math.Clamp(index - 1, 0, screens.Length - 1)].Bounds;
-    }
-
     void BuildStandalone()
     {
         var snap = manager.Snapshot;
         sUpdating = true;
         sStreamsKey = "";
         sAvatarKey = sIncomingKey = "";
-        sShareNote = null;
 
         // ---- Discord lobby ----
         var box = Card();
@@ -253,30 +244,16 @@ public partial class MainWindow
         box.Children.Add(sIncoming);
         box.Children.Add(sClearPointersButton);
 
-        var shareSettings = new StackPanel();
-        box.Children.Add(new Expander { Header = "Share Area", Content = shareSettings, Foreground = Ink("fg"),
-            IsExpanded = snap.ShareMode != "monitor", Margin = new Thickness(0, 8, 0, 0) });
-        box = shareSettings;
-        var areaTitle = Label("Match the source you share in Discord.", 13, "dim");
-        areaTitle.Margin = new Thickness(0, 10, 0, 0);
-        box.Children.Add(areaTitle);
-        string[] shareModes = ["monitor", "window", "region"];
-        sShareModeCombo = StandaloneCombo(["Whole Monitor", "Window", "Custom Region"], i => manager.SetPref("shareMode", shareModes[i]));
-        StandaloneRow(box, "Area", "What your Discord stream shows.", sShareModeCombo);
-
-        sShareMonitorCombo = StandaloneCombo(ScreenLabels(), i => manager.SetPref("shareMonitor", JsonValue.Create(i + 1)));
-        sShareMonitorRow = StandaloneRow(box, "Monitor", "The display you share.", sShareMonitorCombo);
-
+        string[] monitors = ScreenLabels();
+        sShareCombo = StandaloneCombo([.. monitors.Select(m => "Monitor " + m), "A Window"], i =>
+        {
+            if (i < monitors.Length) manager.SetPref("shareMonitor", JsonValue.Create(i + 1));
+            manager.SetPref("shareMode", JsonValue.Create(i < monitors.Length ? "monitor" : "window"));
+        });
+        StandaloneRow(box, "You Share", "Match what you share in Discord.", sShareCombo);
         var windowPick = ActionRow(box, "Window", "Choose Window…", PickShareWindow);
         sShareWindowRow = windowPick.Row;
         sShareWindowText = windowPick.Detail;
-        var regionPick = ActionRow(box, "Custom Region", "Select Area", PickShareRegion);
-        sShareRegionRow = regionPick.Row;
-        sShareRegionText = regionPick.Detail;
-
-        sShareNote = Label("For a cropped stream, select the exact region your friends see.", 13, "dim");
-        sShareNote.Margin = new Thickness(0, 6, 0, 0);
-        box.Children.Add(sShareNote);
 
         // ---- Watch ----
         box = Card();
@@ -284,9 +261,6 @@ public partial class MainWindow
         var watchCard = (Border)Body.Children[Body.Children.Count - 1];
         box.Children.Add(Label("Watch A Stream", 16, "fg", true));
         sLiveRow = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 8, 0, 0) };
-        sNextStreamButton = SButton("Next Stream", () => manager.NextStream(), false, 10, 5);
-        DockPanel.SetDock(sNextStreamButton, Dock.Right);
-        sLiveRow.Children.Add(sNextStreamButton);
         var refresh = SButton("Refresh", manager.RefreshLobby, false, 10, 5);
         DockPanel.SetDock(refresh, Dock.Right);
         sLiveRow.Children.Add(refresh);
@@ -340,20 +314,8 @@ public partial class MainWindow
         manualHint.Margin = new Thickness(0, 4, 0, 0);
         box.Children.Add(manualHint);
 
-        var watchSettings = new StackPanel();
-        box.Children.Add(new Expander { Header = "Watch Area", Content = watchSettings, Foreground = Ink("fg"),
-            IsExpanded = snap.WatchMode != "monitor", Margin = new Thickness(0, 12, 0, 0) });
-        box = watchSettings;
-        sWatchModeCombo = StandaloneCombo(["Discord Focus", "Whole Monitor", "Custom Region"], i => manager.SetPref("watchMode", i == 0 ? "focus" : i == 1 ? "monitor" : "region"));
-        StandaloneRow(box, "Area", "Where the Discord stream video is shown.", sWatchModeCombo);
-        sWatchMonitorCombo = StandaloneCombo(ScreenLabels(), i => manager.SetPref("watchMonitor", JsonValue.Create(i + 1)));
-        sWatchMonitorRow = StandaloneRow(box, "Monitor", "The display with the stream.", sWatchMonitorCombo);
-        var watchRegion = ActionRow(box, "Custom Region", "Select Area", PickWatchRegion);
-        sWatchRegionRow = watchRegion.Row;
-        sWatchRegionText = watchRegion.Detail;
-        var watchNote = Label("Choose the display showing Discord. Use Custom Region if the video is not detected.", 13, "dim");
-        watchNote.Margin = new Thickness(0, 6, 0, 0);
-        box.Children.Add(watchNote);
+        sWatchMonitorCombo = StandaloneCombo(["Automatic", .. monitors.Select(m => "Monitor " + m)], i => manager.SetPref("discordMonitor", JsonValue.Create(i)));
+        StandaloneRow(box, "Monitor", "Automatic finds Discord on any monitor.", sWatchMonitorCombo);
 
         Body.Children.Remove(hostCard);
         Body.Children.Remove(watchCard);
@@ -403,30 +365,6 @@ public partial class MainWindow
         manager.SetPref("shareMode", JsonValue.Create("window"));
     }
 
-    void PickShareRegion()
-    {
-        var rect = RegionPicker.Pick(MonitorBounds(manager.Snapshot.ShareMonitor));
-        if (string.IsNullOrEmpty(rect)) return;
-        try
-        {
-            manager.SetPref("shareRegion", JsonNode.Parse(rect));
-            manager.SetPref("shareMode", JsonValue.Create("region"));
-        }
-        catch (JsonException) { }
-    }
-
-    void PickWatchRegion()
-    {
-        var rect = RegionPicker.Pick(MonitorBounds(manager.Snapshot.WatchMonitor));
-        if (string.IsNullOrEmpty(rect)) return;
-        try
-        {
-            manager.SetPref("watchRegion", JsonNode.Parse(rect));
-            manager.SetPref("watchMode", JsonValue.Create("region"));
-        }
-        catch (JsonException) { }
-    }
-
     void RebuildStreams(StandaloneSnapshot s)
     {
         if (sStreamsPanel == null) return;
@@ -449,7 +387,7 @@ public partial class MainWindow
                 : ActionButton(watching ? "Watching" : "Watch", () => manager.WatchOwner(userId), !watching);
             button.IsEnabled = selected || !watching;
             DockPanel.SetDock(button, Dock.Right);
-            if (s.WatchMode != "focus") line.Children.Add(button);
+            line.Children.Add(button);
             var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) };
             string displayName = string.IsNullOrWhiteSpace(stream.Name)
                 ? stream.Handle ?? "Discord stream · " + userId[^Math.Min(4, userId.Length)..] : stream.Name;

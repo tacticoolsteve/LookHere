@@ -54,10 +54,8 @@ internal sealed class StandaloneSnapshot
     public string ShareMode { get; init; } = "monitor";
     public int ShareMonitor { get; init; } = 1;
     public string ShareTitle { get; init; } = "";
-    public Area? ShareRegion { get; init; }
-    public string WatchMode { get; init; } = "monitor";
-    public int WatchMonitor { get; init; } = 1;
-    public Area? WatchRegion { get; init; }
+    /// <summary>The only monitor on which videos are followed, or 0 for whichever shows Discord.</summary>
+    public int WatchMonitor { get; init; }
 }
 
 /// <summary>One active (or starting) hosted session: either matched from the Discord voice lobby or a manual lobby code.</summary>
@@ -170,9 +168,8 @@ internal sealed partial class StandaloneManager : IDisposable
     private bool _autoLobby = true;
     private readonly HashSet<string> _selectedOwners = new(StringComparer.Ordinal);
     private string _preferredOwner = "";
-    // A choice belongs to the channel it was made in and outlives short interruptions there. A fixed region
-    // cannot tell whose video it shows, so it waits less for a friend to come back.
-    private static readonly TimeSpan WatchMemory = TimeSpan.FromMinutes(30), RegionWatchMemory = TimeSpan.FromMinutes(2);
+    // A choice belongs to the channel it was made in and outlives short interruptions there.
+    private static readonly TimeSpan WatchMemory = TimeSpan.FromMinutes(30);
     private readonly Dictionary<string, string> _watchNames = new(StringComparer.Ordinal);
     /// <summary>Friends you removed. They are not watched again by themselves while you stay in this channel.</summary>
     private readonly HashSet<string> _removedOwners = new(StringComparer.Ordinal);
@@ -184,8 +181,6 @@ internal sealed partial class StandaloneManager : IDisposable
     private long _shareHwnd;
     private int _sharePid;
     private string _shareTitle = "";
-    private Area? _shareRegion;
-    private string _watchMode = "monitor";
     private FocusedTile? _focus;
     private static readonly TimeSpan FocusGrace = TimeSpan.FromSeconds(2);
     private DateTime _focusMissingSince = DateTime.MaxValue;
@@ -202,12 +197,9 @@ internal sealed partial class StandaloneManager : IDisposable
             return;
         }
         _focusMissingSince = DateTime.MaxValue;
-        if (_watchMode == "monitor" && tile != null)
+        if (tile != null)
         {
-            var screen = MonitorArea(_watchMonitor);
-            var b = tile.Bounds;
-            if (b.X < screen.X || b.Y < screen.Y || b.Right > screen.Right || b.Bottom > screen.Bottom)
-                tile = null;
+            if (!Standalone.OnMonitor(tile.Bounds, _watchMonitor, Monitors())) tile = null;
             else if (_manualWatch == null)
             {
                 var owner = _lobby != null && _userId != null ? tile.Match(_lobby, _userId)?.UserId : null;
@@ -224,8 +216,7 @@ internal sealed partial class StandaloneManager : IDisposable
         _focus = tile;
         Publish();
     });
-    private int _watchMonitor = 1;
-    private Area? _watchRegion;
+    private int _watchMonitor;
 
     // Discord state (loop thread).
     private DiscordConfigInfo _config = new(false, null, false);
@@ -267,7 +258,7 @@ internal sealed partial class StandaloneManager : IDisposable
     private WatchIntent? _manualWatch;
     private LobbyStream? _waitingFor;
     private DateTime _viewerDeadline = DateTime.MaxValue;
-    private bool HasWatchArea => _watchMode == "region" ? _watchRegion != null : _focus != null;
+    private bool HasWatchArea => _focus != null;
     private DateTime _nextAutoViewerAt = DateTime.MinValue;
     private string _autoWatchPausedFor = "";
     private string? _viewerNotice;
@@ -301,15 +292,13 @@ internal sealed partial class StandaloneManager : IDisposable
             _autoLobby = PrefBool(prefs, "autoLobby", true);
 
             _inviteOnly = PrefBool(prefs, "hostInviteOnly", false);
-            _shareMode = PrefMode(prefs, "shareMode", "monitor");
+            _shareMode = ShareModeOf(PrefString(prefs, "shareMode", ""));
             _shareMonitor = Math.Clamp(PrefInt(prefs, "shareMonitor", 1), 1, 16);
             _shareHwnd = PrefLong(prefs, "shareHwnd", 0);
             _sharePid = PrefInt(prefs, "sharePid", 0);
             _shareTitle = PrefString(prefs, "shareTitle", "");
-            _shareRegion = Area.FromJson(prefs["shareRegion"]);
-            _watchMode = PrefString(prefs, "watchMode", "monitor");
-            _watchMonitor = Math.Clamp(PrefInt(prefs, "watchMonitor", 1), 1, 16);
-            _watchRegion = Area.FromJson(prefs["watchRegion"]);
+            // Up to 0.6.10 "watchMonitor" had to name one monitor. The new key lets everyone start with automatic.
+            _watchMonitor = Math.Clamp(PrefInt(prefs, "discordMonitor", 0), 0, 16);
             RestoreWatch(prefs["watching"]);
         }
     }
@@ -355,11 +344,7 @@ internal sealed partial class StandaloneManager : IDisposable
         try { return prefs[key]?.ToString() ?? fallback; } catch { return fallback; }
     }
 
-    private static string PrefMode(JsonObject prefs, string key, string fallback)
-    {
-        string value = PrefString(prefs, key, fallback);
-        return value is "monitor" or "window" or "region" ? value : fallback;
-    }
+    private static string ShareModeOf(string? value) => value == "window" ? "window" : "monitor";
 
     private void Post(Action action)
     {
@@ -432,12 +417,12 @@ internal sealed partial class StandaloneManager : IDisposable
             _watchSeenAt = now;
             SaveWatch();
         }
-        if (!_autoLobby || _pluginActiveCached || now - _watchSeenAt > (_watchMode == "region" ? RegionWatchMemory : WatchMemory))
+        if (!_autoLobby || _pluginActiveCached || now - _watchSeenAt > WatchMemory)
         {
             ForgetWatch();
             _autoWatchPausedFor = "";
         }
-        else if (_lobby != null && _watchMode == "monitor" && _manualWatch == null)
+        else if (_lobby != null && _manualWatch == null)
         {
             if (!_selectedOwners.Contains(_preferredOwner) || !Standalone.IsStreaming(_lobby, _preferredOwner))
             {
@@ -524,7 +509,7 @@ internal sealed partial class StandaloneManager : IDisposable
         // ---- Automatic or manual watching ----
         LobbyStream? pick = null;
         if (_autoLobby && !pluginActive && _lobby != null && _userId != null && _autoWatchPausedFor.Length == 0)
-            pick = _watchMode == "focus" ? _focus?.Match(_lobby, _userId) : Standalone.PickStream(_lobby, _userId, _preferredOwner);
+            pick = Standalone.PickStream(_lobby, _userId, _preferredOwner);
 
         if (_manualWatch != null) pick = null;
         if (_waitingFor != pick)
@@ -611,15 +596,12 @@ internal sealed partial class StandaloneManager : IDisposable
                             HostSend(new JsonObject { ["t"] = "config", ["access"] = _inviteOnly ? "code" : "open" }.ToJsonString());
                     }
                     break;
-                case "shareMode": _shareMode = clone?.ToString() is "window" or "region" ? clone!.ToString() : "monitor"; break;
+                case "shareMode": _shareMode = ShareModeOf(clone?.ToString()); break;
                 case "shareMonitor": _shareMonitor = Math.Clamp(IntOf(clone, 1), 1, 16); break;
                 case "shareHwnd": _shareHwnd = LongOf(clone, 0); break;
                 case "sharePid": _sharePid = IntOf(clone, 0); break;
                 case "shareTitle": _shareTitle = clone?.ToString() ?? ""; break;
-                case "shareRegion": _shareRegion = Area.FromJson(clone); break;
-                case "watchMode": ForgetWatch(); _autoWatchPausedFor = ""; _watchMode = clone?.ToString() switch { "region" => "region", "monitor" => "monitor", _ => "focus" }; _focus = null; break;
-                case "watchMonitor": _focus = null; _watchMonitor = Math.Clamp(IntOf(clone, 1), 1, 16); break;
-                case "watchRegion": _watchRegion = Area.FromJson(clone); break;
+                case "discordMonitor": _focus = null; _watchMonitor = Math.Clamp(IntOf(clone, 0), 0, 16); break;
                 default: return;
             }
             SavePref(key, clone);
@@ -752,44 +734,14 @@ internal sealed partial class StandaloneManager : IDisposable
         _verifyBusy = false;
         ForgetWatch();
         // Nothing is watched by itself until the next Watch click or another channel.
-        _autoWatchPausedFor = sig.Length > 0 ? sig : _watchMode == "focus" ? "" : _watchChannel;
-        if (_watchMode != "focus" && _watchChannel.Length > 0)
+        _autoWatchPausedFor = sig.Length > 0 ? sig : _watchChannel;
+        if (_watchChannel.Length > 0)
         {
             _removedOwners.UnionWith(stopped);
             _watchSeenAt = DateTime.UtcNow;
             SaveWatch();
         }
         _focus = null;
-        Publish();
-    });
-
-    /// <summary>Cycles to the next live stream in the voice lobby and remembers that choice.</summary>
-    public void NextStream() => Post(() =>
-    {
-        if (_lobby == null || _userId == null)
-        {
-            _viewerNotice = "Join a Discord voice channel to switch streams.";
-            _viewerNoticeRetrying = false;
-            Publish();
-            return;
-        }
-        var next = Standalone.NextStream(_lobby, _userId, _viewer?.OwnerId ?? _preferredOwner);
-        if (next == null)
-        {
-            _viewerNotice = "No other live streams in this voice channel.";
-            _viewerNoticeRetrying = false;
-            Publish();
-            return;
-        }
-        if (_watchMode == "monitor") _selectedOwners.Add(next.UserId);
-        _removedOwners.Remove(next.UserId);
-        _preferredOwner = next.UserId;
-        RememberWatch(next);
-        _focus = null;
-        _autoWatchPausedFor = "";
-        _viewerNotice = null;
-        if (_viewer != null && _viewer.Auto) StopViewerSession(_viewer);
-        _nextAutoViewerAt = DateTime.MinValue;
         Publish();
     });
 
@@ -817,25 +769,14 @@ internal sealed partial class StandaloneManager : IDisposable
     // Watch choice
     // ---------------------------------------------------------------------------------------------
 
-    private IEnumerable<string> ChosenOwners() =>
-        _watchMode == "monitor" ? _selectedOwners : _preferredOwner.Length > 0 ? [_preferredOwner] : [];
+    private IEnumerable<string> ChosenOwners() => _selectedOwners;
 
-    /// <summary>
-    /// Watches everyone who streams in your voice channel, except friends you removed. A fixed region shows only one
-    /// video, so there it has to be clear whose it is.
-    /// </summary>
+    /// <summary>Watches everyone who streams in your voice channel, except friends you removed.</summary>
     private bool WatchNewStreams()
     {
         if (!_autoLobby || _pluginActiveCached || _lobby == null || _userId == null || _manualWatch != null
-            || _autoWatchPausedFor.Length > 0 || _watchMode == "focus") return false;
+            || _autoWatchPausedFor.Length > 0) return false;
         var live = _lobby.Streams.Where(s => s.UserId != _userId && Standalone.IsStreaming(_lobby, s.UserId)).ToArray();
-        if (_watchMode == "region")
-        {
-            if (_preferredOwner.Length > 0 || live.Length != 1 || _removedOwners.Contains(live[0].UserId)) return false;
-            _preferredOwner = live[0].UserId;
-            RememberWatch(live[0]);
-            return true;
-        }
         bool added = false;
         foreach (var stream in live)
         {
@@ -887,7 +828,7 @@ internal sealed partial class StandaloneManager : IDisposable
 
     private void RestoreWatch(JsonNode? saved)
     {
-        if (saved is not JsonObject || _watchMode == "focus"
+        if (saved is not JsonObject
             || saved["at"] is not JsonValue time || !time.TryGetValue(out long at)
             || saved["channel"] is not JsonValue place || !place.TryGetValue(out string? channel) || channel.Length == 0
             || saved["owners"] is not JsonArray list) return;
@@ -902,7 +843,7 @@ internal sealed partial class StandaloneManager : IDisposable
         _watchChannel = channel;
         _watchSeenAt = _watchSavedAt = DateTimeOffset.FromUnixTimeMilliseconds(at).UtcDateTime;
         _preferredOwner = owners.FirstOrDefault() ?? "";
-        if (_watchMode == "monitor") _selectedOwners.UnionWith(owners);
+        _selectedOwners.UnionWith(owners);
         _watchSaved = channel + "|" + string.Join(",", ChosenOwners()) + "|" + string.Join(",", _removedOwners);
     }
 
@@ -1023,7 +964,7 @@ internal sealed partial class StandaloneManager : IDisposable
             ?? _viewerNotice;
 
         // Outside a voice channel there is nothing to wait for, unless the relay or its bot is what went missing.
-        bool chosenAway = _watchMode != "focus" && viewer == null && _waitingFor == null && _manualWatch == null && _signedIn
+        bool chosenAway = viewer == null && _waitingFor == null && _manualWatch == null && _signedIn
             && ChosenOwners().Any() && (lobby != null || _lobbyError != null || !_botReady);
 
         return new StandaloneSnapshot
@@ -1075,10 +1016,7 @@ internal sealed partial class StandaloneManager : IDisposable
             ShareMode = _shareMode,
             ShareMonitor = _shareMonitor,
             ShareTitle = _shareMode == "window" && _shareHwnd != 0 ? _shareTitle : "",
-            ShareRegion = _shareRegion,
-            WatchMode = _watchMode,
-            WatchMonitor = _watchMonitor,
-            WatchRegion = _watchRegion
+            WatchMonitor = _watchMonitor
         };
     }
 

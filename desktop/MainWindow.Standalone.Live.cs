@@ -117,23 +117,17 @@ public partial class MainWindow
                 }
             }
 
-            // Share area
-            sShareModeCombo!.SelectedIndex = s.ShareMode == "window" ? 1 : s.ShareMode == "region" ? 2 : 0;
-            sShareMonitorCombo!.SelectedIndex = Math.Clamp(s.ShareMonitor - 1, 0, Math.Max(0, sShareMonitorCombo.Items.Count - 1));
-            sShareMonitorRow!.Visibility = Shown(s.ShareMode != "window");
+            // The last entry is A Window.
+            int windowEntry = sShareCombo!.Items.Count - 1;
+            sShareCombo.SelectedIndex = s.ShareMode == "window" ? windowEntry : Math.Clamp(s.ShareMonitor - 1, 0, Math.Max(0, windowEntry - 1));
             sShareWindowRow!.Visibility = Shown(s.ShareMode == "window");
-            sShareRegionRow!.Visibility = Shown(s.ShareMode == "region");
             sShareWindowText!.Text = s.ShareTitle.Length > 0
                 ? "Sharing window: " + s.ShareTitle
                 : "No window chosen yet. Choose the window your Discord stream shows.";
-            string sharedRegion = s.ShareRegion is Area sr
-                ? "Sharing region: " + sr.Width + " × " + sr.Height + " at " + sr.X + ", " + sr.Y
-                : "No region chosen yet. Select the area your Discord stream shows.";
-            sShareRegionText!.Text = sharedRegion + "   (pick on monitor " + s.ShareMonitor + ")";
 
             // ---- Watch ----
             string streamsKey = string.Join("|", s.OtherStreams.Select(x => x.UserId + "=" + x.Name + "=" + x.Handle + "=" + x.AvatarUrl + "=" + x.Ready))
-                + "#" + s.WatchMode + "#" + s.WatchingOwnerId + "#" + s.ViewerMode
+                + "#" + s.WatchingOwnerId + "#" + s.ViewerMode
                 + "#" + string.Join(",", s.SelectedOwners) + "#" + (s.ViewerStatus == "watching");
             if (streamsKey != sStreamsKey)
             {
@@ -141,7 +135,6 @@ public partial class MainWindow
                 RebuildStreams(s);
             }
             sLiveRow!.Visibility = Shown(s.InLobby);
-            sNextStreamButton!.Visibility = Shown(s.WatchMode == "region" && s.OtherStreams.Count > 1 && s.AutoLobby && !s.PluginActive);
 
             sStopWatchButton!.Content = s.SelectedOwners.Length > 1 ? "Stop All" : "Stop Watching";
             string watchText;
@@ -154,7 +147,7 @@ public partial class MainWindow
                 bool manual = s.ViewerMode == "manual";
                 watchText = s.ViewerStatus switch
                 {
-                    "focus" => s.SelectedOwners.Length > 1 ? "Enlarge any selected stream in Discord to point." : "Enlarge the selected stream in Discord on the chosen monitor.",
+                    "focus" => s.SelectedOwners.Length > 1 ? "Enlarge any selected stream in Discord to point." : "Enlarge the selected stream in Discord to point.",
                     "waiting" => name + " is streaming on Discord. Waiting for their LookHere host to connect…",
                     "refreshing" => "Refreshing voice access for " + name + "…",
                     "joining" => (manual ? "Looking for lobby " : "Joining ") + name + "…",
@@ -163,8 +156,8 @@ public partial class MainWindow
                     "reconnecting" => (manual ? "Looking for lobby " : "Reconnecting to ") + name + "…",
                     _ => "Watching " + name
                 };
-                watchError = s.ViewerError ?? (s.ViewerStatus == "focus" && s.WatchMode != "region"
-                    ? "Discord must be the active window and set to English. For other layouts, choose Custom Region." : "");
+                watchError = s.ViewerError ?? (s.ViewerStatus == "focus"
+                    ? "Discord must be the active window and set to English." + (WatchedMonitor(s) > 0 ? " Only monitor " + s.WatchMonitor + " is checked. Automatic checks all." : "") : "");
                 showStop = true;
                 showRetry = true;
             }
@@ -191,7 +184,7 @@ public partial class MainWindow
             }
             else
             {
-                watchText = s.WatchMode == "focus" && s.OtherStreams.Count > 0 ? "Enlarge a stream in Discord. If it stays unmatched, use a lobby code." : s.InLobby ? "Not watching." : "Join a voice channel or enter a lobby code.";
+                watchText = s.InLobby ? "Not watching." : "Join a voice channel or enter a lobby code.";
             }
             sWatchStatus!.Text = watchText;
             sWatchStatus.Foreground = Ink(s.ViewerStatus == "watching" ? "live" : "dim");
@@ -207,18 +200,14 @@ public partial class MainWindow
             sUnlockCodeButton!.Content = s.VerifyingCode ? "Checking…" : "Unlock Pointing";
             sUnlockCodeButton.IsEnabled = !s.VerifyingCode;
 
-            sWatchModeCombo!.SelectedIndex = s.WatchMode == "region" ? 2 : s.WatchMode == "monitor" ? 1 : 0;
-            sWatchMonitorRow!.Visibility = Shown(s.WatchMode != "focus");
-            sWatchMonitorCombo!.SelectedIndex = Math.Clamp(s.WatchMonitor - 1, 0, Math.Max(0, sWatchMonitorCombo.Items.Count - 1));
-            sWatchRegionRow!.Visibility = Shown(s.WatchMode == "region");
-            sWatchRegionText!.Text = s.WatchRegion is Area wr
-                ? "Watching region: " + wr.Width + " × " + wr.Height + " at " + wr.X + ", " + wr.Y
-                : "No region chosen yet. Select the area where the stream video is shown.";
-
+            sWatchMonitorCombo!.SelectedIndex = WatchedMonitor(s);
         }
         finally
         {
             sUpdating = false;
         }
     }
+
+    /// <summary>A chosen monitor that is not connected counts as automatic, as in Standalone.OnMonitor.</summary>
+    int WatchedMonitor(StandaloneSnapshot s) => s.WatchMonitor < sWatchMonitorCombo!.Items.Count ? s.WatchMonitor : 0;
 }

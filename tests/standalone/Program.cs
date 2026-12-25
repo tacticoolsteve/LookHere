@@ -17,7 +17,7 @@ try
     new DiscordAuth().SaveToken(new DiscordToken(args[0].PadRight(32, 'x'), null,
         DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeMilliseconds(), "12345678"));
     bool monitor = args[0] == "A";
-    var prefs = monitor ? new JsonObject { ["preferredOwner"] = "B" } : new JsonObject { ["watchMode"] = "focus" };
+    var prefs = monitor ? new JsonObject { ["preferredOwner"] = "B" } : new JsonObject { ["watchMode"] = "focus", ["shareMode"] = "region" };
     using var manager = new StandaloneManager(prefs, () => { });
     manager.Start();
     var screen = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
@@ -35,7 +35,7 @@ try
         var s = manager.Snapshot;
         if (!monitor && s.ViewerCount > 1) throw new Exception("Duplicate incoming viewer after switching");
         if (s.ViewerCount != s.IncomingViewers.Count) throw new Exception("Viewer list and count disagree");
-        if (monitor && s.WatchMode != "monitor") throw new Exception("New installation must default to monitor");
+        if (s.WatchMonitor != 0 || s.ShareMode != "monitor") throw new Exception("Every installation must start with automatic monitor choice");
         if (s.InLobby && s.OtherStreams.Count == 2 && s.HostConnected && chosen.Add(s.HostLobbyName))
         {
             if (monitor)

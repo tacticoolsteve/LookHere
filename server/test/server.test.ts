@@ -17,7 +17,7 @@ test("health and service endpoints are UptimeRobot compatible", async t => {
     const body = await health.json();
     assert.equal(body.status, "ok");
     assert.equal(body.service, "lookhere-relay");
-    assert.equal(body.version, "0.6.10");
+    assert.equal(body.version, "0.6.11");
     assert.equal(body.sessions, 0);
     assert.equal(body.connections, 0);
 
@@ -703,7 +703,7 @@ test("Discord endpoints stay off and safe without configuration", async t => {
     assert.deepEqual(lobby.json, { configured: false, botReady: false, lobby: null });
     const root = await (await fetch(`${base}/`)).json();
     assert.equal(root.discord, false);
-    assert.equal(root.version, "0.6.10");
+    assert.equal(root.version, "0.6.11");
 });
 
 test("Discord lobby matches users with a verified OAuth token", async t => {

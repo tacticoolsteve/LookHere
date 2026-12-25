@@ -79,6 +79,7 @@ static class Driver
                     case "video": video = words[1]; break;
                     case "miss": missed = int.Parse(words[1]); break;
                     case "move": place = place with { X = place.X + int.Parse(words[1]) }; break;
+                    case "monitor": manager.SetPref("discordMonitor", int.Parse(words[1])); break;
                     case "invite-only": manager.SetPref("hostInviteOnly", true); break;
                     case "code": manager.SubmitViewerCode(words[1]); break;
                     case "stop-sharing": manager.StopHost(); break;

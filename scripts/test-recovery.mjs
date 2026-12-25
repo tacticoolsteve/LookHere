@@ -241,6 +241,25 @@ describe("recovering without a click", { concurrency: Math.max(3, availableParal
         });
     });
 
+    test("the video is followed to any monitor unless one is chosen", async t => {
+        const world = await call(t), { a, b } = world;
+        const { sockets } = a.line, { overlays } = a.state;
+        // Far outside the main monitor, as when Discord is dragged to another one.
+        await undisturbed(world, async () => {
+            a.does("move 20000");
+            await delay(1500);
+        });
+        a.does("monitor 1");
+        await a.until(s => s.viewer === "focus", "ignores a video outside the chosen monitor", 5000);
+        a.does("move -20000");
+        await a.until(s => s.pointingAt === b.id, "points on the chosen monitor", 5000);
+        a.does("move 20000");
+        await a.until(s => s.viewer === "focus", "pauses when the video leaves the chosen monitor", 5000);
+        a.does("monitor 0");
+        await a.until(s => s.pointingAt === b.id, "points again with automatic", 5000);
+        assert.deepEqual([a.line.sockets, a.state.overlays], [sockets, overlays]);
+    });
+
     test("a hidden video pauses pointing and keeps the connection", async t => {
         const world = await call(t), { a, b } = world;
         const { sockets } = a.line, { overlays } = a.state;

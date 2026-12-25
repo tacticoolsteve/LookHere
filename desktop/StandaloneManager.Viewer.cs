@@ -566,16 +566,8 @@ internal sealed partial class StandaloneManager
         if (_lobby == null || _userId == null || Standalone.PickStream(_lobby, _userId, userId) is not LobbyStream stream) return;
         _nextLobbyAt = DateTime.MinValue;
         _removedOwners.Remove(userId);
-        if (_watchMode == "monitor")
-        {
-            _selectedOwners.Add(userId);
-            if (_preferredOwner.Length == 0 || _manualWatch != null)
-            {
-                _preferredOwner = userId;
-                _focus = null;
-            }
-        }
-        else
+        _selectedOwners.Add(userId);
+        if (_preferredOwner.Length == 0 || _manualWatch != null)
         {
             _preferredOwner = userId;
             _focus = null;

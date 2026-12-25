@@ -1,4 +1,4 @@
-# Discord and Render setup for LookHere 0.6.10
+# Discord and Render setup for LookHere 0.6.11
 
 The existing web service runs the HTTP relay, WebSocket relay and one bot Gateway connection in a single Node process. Discord handles all media. LookHere uses voice state events without connecting to audio. No worker, database or new web service is required.
 
@@ -49,7 +49,7 @@ After approval, use **Manual Deploy → Deploy latest commit** on that branch. C
 ## 3. Check status and monitoring
 
 - [Health](https://lookhere-relay.onrender.com/health) should return HTTP 200 with status ok, version 0.6.9 or later, configured true and botReady true. This remains available for manual lobbies during bot outages.
-- `Discord cannot confirm sign-ins right now: HTTP 429, asks to wait 2366 s` in the Render log means that Discord blocks the address the relay shares with other Render customers. A restart does not help. LookHere 0.6.10 and newer keep working, older versions show Reconnecting until the wait is over. The log says when Discord confirms sign-ins again.
+- `Discord cannot confirm sign-ins right now: HTTP 429, asks to wait 2366 s` in the Render log means that Discord blocks the address the relay shares with other Render customers. A restart does not help. LookHere 0.6.11 and newer keep working, older versions show Reconnecting until the wait is over. The log says when Discord confirms sign-ins again.
 - [Readiness](https://lookhere-relay.onrender.com/ready) returns 503 when the configured bot is disconnected. Manual-only deployments return 200 with configured false. Check both flags. Gateway READY can precede initial guild snapshots.
 - [Public Discord configuration](https://lookhere-relay.onrender.com/api/discord/config) should show clientId 1584265836531679425 and both flags true. Confirm the bot is online in the server member list. It remains outside the call.
 - In UptimeRobot add an HTTP(s) GET monitor for https://lookhere-relay.onrender.com/health at a five-minute interval. Optionally monitor https://lookhere-relay.onrender.com/ready separately for bot interruptions. Avoid using /ready as the Render health check because restarting a working manual relay during Discord outages interrupts users.
@@ -57,9 +57,9 @@ After approval, use **Manual Deploy → Deploy latest commit** on that branch. C
 
 ## 4. Test with friends
 
-1. Update the launcher and overlay on both PCs to 0.6.10, then open Standalone. If using Vencord, disable the LookHere plugin for this test. Keep automatic matching enabled.
-2. Sign in from both machines and enter the same server voice channel. Confirm the account, relay, bot and channel indicators. Have A go live and select the monitor, visible window including its frame, or exact captured region. B opens A's stream in Discord and marks the picture area. Allow a few five-second polls.
-3. Hold Left Shift and click at center and corners. Check the bars ignore input and clicks pass through. Repeat on a second monitor at 125% or 150%, fullscreen, windowed, after resizing and with a different aspect ratio. Reselect a custom video region when the Discord layout moves. Confirm the pointer is absent from the outgoing video.
+1. Update the launcher and overlay on both PCs to 0.6.11, then open Standalone. If using Vencord, disable the LookHere plugin for this test. Keep automatic matching enabled.
+2. Sign in from both machines and enter the same server voice channel. Confirm the account, relay, bot and channel indicators. Have A go live and select the monitor or the window. B enlarges A's stream in Discord. Allow a few five-second polls.
+3. Hold Left Shift and click at center and corners. Check the bars ignore input and clicks pass through. Repeat on a second monitor at 125% or 150%, fullscreen, windowed, after resizing and with a different aspect ratio. Move Discord to another monitor. Pointing must follow. Confirm the pointer is absent from the outgoing video.
 4. Start B's stream too. Each user should see one viewer and be able to point at the other's stream. Move B alone to another channel. The old stream must stop accepting input. Move A to B and verify matching resumes. Stop Go Live and leave voice.
 5. Test a DM or group call using **Share With Lobby Code** and **Watch With Code**. Keep the 16-character code private. A separate invite code can restrict pointing. Test the same flow signed out. Manual lobbies and legacy plugin rooms do not verify Discord membership.
 
@@ -73,7 +73,7 @@ After approval, use **Manual Deploy → Deploy latest commit** on that branch. C
 | Gateway 4013 or 4014 | Check the deployed intents are 129. Correct configuration and restart. Fatal configuration errors stop retries. |
 | Sign-in fails | Check Public Client, the exact loopback URI and port 47800. Sign out and retry. Check that the browser opens on the same PC. |
 | No automatic match or HTTP 426 | Update both clients and the relay, check the bot installation, channel permissions, Go Live and plugin status. Use codes for DMs. |
-| Pointer seems offset | Match the host's capture frame and viewer's video region. Reselect after layout changes. Try borderless mode for exclusive fullscreen. |
+| Pointer seems offset | Match You Share on the host's PC with what they share in Discord. Try borderless mode for exclusive fullscreen. |
 | Render sleeps or Discord disconnects | Allow a cold start and Gateway synchronization. If the relay is healthy, use manual codes during bot downtime. For rollback redeploy the previous known good commit on the same service. |
 
 References include [Discord OAuth2](https://docs.discord.com/developers/topics/oauth2), [Gateway](https://docs.discord.com/developers/events/gateway), [permissions](https://docs.discord.com/developers/topics/permissions) and [Render Free limits](https://render.com/docs/free).

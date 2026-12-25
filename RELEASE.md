@@ -1,7 +1,9 @@
-LookHere 0.6.10 for Windows x64
+LookHere 0.6.11 for Windows x64
 
-LookHere now watches everyone who streams in your voice channel by itself. Enlarge a friend's stream in Discord and point. You no longer have to open LookHere and click Watch. If you do not want to watch someone, click Remove. They stay off in that voice channel until you click Watch.
+LookHere now finds the monitor that shows Discord by itself. Move Discord to another monitor and pointing follows. There is nothing to set up, and everyone starts with Automatic after the update.
 
-Start LookHere With Windows is more reliable. LookHere starts straight in the system tray, and the setting shows whether Windows will really start it.
+The settings are simpler, too. Watch Area is now just Monitor. Share Area is now You Share, one list with your monitors and A Window. Choose what you share in Discord. Custom Region is gone. If you used it for sharing, check You Share once.
 
-Friends on 0.6.8 or 0.6.9 can stay in the call with you, but they still have to click Watch themselves. To update, open Updates in LookHere, or exit LookHere from the system tray and start it again.
+Finding the video needs Discord set to English.
+
+Friends on 0.6.8 or newer can stay in the call with you. To update, open Updates in LookHere, or exit LookHere from the system tray and start it again.

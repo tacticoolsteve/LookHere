@@ -14,38 +14,29 @@ internal sealed partial class StandaloneManager
     // Areas
     // ---------------------------------------------------------------------------------------------
 
-    private static Area MonitorArea(int index)
+    /// <summary>All monitors in the order of their numbers in LookHere, the main one first.</summary>
+    private static Area[] Monitors()
     {
         try
         {
-            var screens = Forms.Screen.AllScreens
+            return Forms.Screen.AllScreens
                 .OrderByDescending(s => s.Primary)
                 .ThenBy(s => s.Bounds.X)
                 .ThenBy(s => s.Bounds.Y)
+                .Select(s => new Area(s.Bounds.X, s.Bounds.Y, s.Bounds.Width, s.Bounds.Height))
                 .ToArray();
-            if (screens.Length == 0) return new Area(0, 0, 1280, 720);
-            var bounds = screens[Math.Clamp(index - 1, 0, screens.Length - 1)].Bounds;
-            return new Area(bounds.X, bounds.Y, bounds.Width, bounds.Height);
         }
-        catch
-        {
-            return new Area(0, 0, 1280, 720);
-        }
+        catch { return []; }
     }
 
-    /// <summary>The desktop area the standalone host shares: a monitor, a whole window (its frame) or a custom region.</summary>
-    private Area ShareRegionArea()
+    private static Area MonitorArea(int index)
     {
-        if (_shareMode == "region" && _shareRegion is Area region && !region.IsEmpty) return region;
-        return MonitorArea(_shareMonitor);
+        var monitors = Monitors();
+        return monitors.Length == 0 ? new Area(0, 0, 1280, 720) : monitors[Math.Clamp(index - 1, 0, monitors.Length - 1)];
     }
 
-    private Area WatchArea()
-    {
-        if (_watchMode != "region" && _focus != null) return _focus.Bounds;
-        if (_watchMode == "region" && _watchRegion is Area region && !region.IsEmpty) return region;
-        return MonitorArea(_watchMonitor);
-    }
+    /// <summary>Where the video is. Without one the viewer layer is paused, so the place does not matter.</summary>
+    private Area WatchArea() => _focus?.Bounds ?? MonitorArea(_watchMonitor);
 
     private double? ShareAspect()
     {
@@ -57,7 +48,7 @@ internal sealed partial class StandaloneManager
             var frame = Windows.Frame(hwnd, pid);
             return frame is Area area && area.Height > 0 ? (double)area.Width / area.Height : null;
         }
-        var shared = ShareRegionArea();
+        var shared = MonitorArea(_shareMonitor);
         return shared.Height > 0 ? (double)shared.Width / shared.Height : null;
     }
 
@@ -126,7 +117,7 @@ internal sealed partial class StandaloneManager
             }
             else
             {
-                root["region"] = ShareRegionArea().ToJson();
+                root["region"] = MonitorArea(_shareMonitor).ToJson();
             }
         }
         if (viewer != null)
@@ -144,7 +135,7 @@ internal sealed partial class StandaloneManager
                 ["cursorColor"] = cursorColor,
                 ["wsUrl"] = Relay.WebSocketUrl,
                 ["area"] = WatchArea().ToJson(),
-                ["focusWindow"] = _watchMode != "region" ? _focus?.Hwnd : null,
+                ["focusWindow"] = _focus?.Hwnd,
                 ["hotkeyVk"] = Standalone.VirtualKey(hotkey),
                 ["pingVk"] = Standalone.VirtualKey(options["pingKey"]?.ToString() ?? "VK:4"),
                 ["drawVk"] = Standalone.VirtualKey(options["drawKey"]?.ToString() ?? "VK:4"),

@@ -1,5 +1,13 @@
 # LookHere validation
 
+## 0.6.11 on Windows x64
+
+- `npm test`: 47 relay tests pass. The relay itself did not change.
+- `npm run test:standalone`: passes. `scripts/test-recovery.mjs` has a new scenario, 19 in total. The video moves far outside the main monitor and pointing continues without reconnecting. With one monitor chosen, pointing pauses while the video is elsewhere and returns with Automatic. The lobby test starts with settings from an older version that used Discord Focus and Custom Region.
+- `npm run test:windows`: 119 checks pass, one of them new for the monitor choice.
+- `scripts/package.ps1 -TestSetup`: passes.
+- Not verified: dragging a real Discord window between monitors during a call, and a real call between two PCs. The tests simulate the video's position.
+
 ## 0.6.10 on Windows x64
 
 - `npm test`: 47 relay tests pass. The relay itself did not change.
@@ -156,6 +164,6 @@ Run `node scripts/benchmark.mjs path/to/LookHereOverlay.exe` after building the 
 ## Manual checks still needed
 
 1. Use two real Discord clients. Check the center, quarter points and four corners in windowed, maximized, fullscreen and popped-out calls. Confirm no input from the bars. Repeat on an ultrawide monitor and a secondary display with a different Windows scale.
-2. Share a monitor, a moving app and a borderless game. Confirm mouse and keyboard input pass through, capture exclusion works, names remain distinct, and closing Discord stops the overlay. Check the manual region fallback and display changes.
+2. Share a monitor, a moving app and a borderless game. Confirm mouse and keyboard input pass through, capture exclusion works, names remain distinct, and closing Discord stops the overlay. Check display changes and moving Discord between monitors.
 3. Test sleep/resume, a genuine Render cold start and loss of network connectivity. Verify session recovery and permission changes.
 4. Check first install and Windows uninstall registration on a clean machine, an upgrade from a prior public installer, and a future newer GitHub release. The isolated tests exercise the installer, update and rollback mechanisms without changing a live Discord installation.

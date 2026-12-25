@@ -441,7 +441,7 @@ public partial class MainWindow : Window
         box = Card();
         Row(box, "Diagnostics", "Launcher and overlay logs are stored locally.", ActionButton("Open Logs", () => Process.Start(new ProcessStartInfo(Install.Root) { UseShellExecute = true })));
         Row(box, "Relay Connection", Relay.Origin, ActionButton("Retry", () => Health()));
-        box.Children.Add(Label("For an offset pointer, check the shared source and select the video under Streams → Watch Area → Custom Region.", 14, "dim"));
+        box.Children.Add(Label("If pointers land in the wrong place, the streamer should check under Streams → You Share that it matches what they share in Discord.", 14, "dim"));
     }
 
     void Error(Exception ex)

@@ -22,7 +22,7 @@ Existing users can update directly from **Updates** in LookHere. Windows builds 
 - Automatic stream matching in supported Discord voice channels.
 - Lobby codes for DMs, group calls and servers without the LookHere bot.
 - Discord profile pictures and a connected viewer list.
-- Responsive Streams layout, collapsible area settings and a built-in overlay.
+- Responsive Streams layout, automatic monitor detection and a built-in overlay.
 - Four themes (Dark, Midnight, Rose, Light) and six accent colors (Violet, Pink, Blue, Teal, Amber, Coral).
 
 ## Invite the Discord Bot
@@ -35,8 +35,8 @@ A server manager can invite the bot. It requests View Channels permission so Loo
 
 1. Install LookHere on both computers and open **Streams**.
 2. Sign in with Discord, join the same supported voice channel and enable **Automatically Find Streams In Voice Channel**.
-3. Start sharing in Discord, then set your **Share Area** to match the monitor, window or region being streamed.
-4. In **Whole Monitor**, select the monitor showing Discord. LookHere watches everyone who streams in your voice channel by itself. Enlarge a video in Discord to choose whom you point at. Use **Remove** to take a friend off, or **Stop All** for everyone. They stay off in that voice channel until you click **Watch** or **Watch Again**.
+3. Start sharing in Discord, then set **You Share** to the same monitor, or to **A Window** if you stream a single window.
+4. LookHere finds Discord on any monitor and watches everyone who streams in your voice channel by itself. Enlarge a video in Discord to choose whom you point at. Use **Remove** to take a friend off, or **Stop All** for everyone. They stay off in that voice channel until you click **Watch** or **Watch Again**.
 5. Hold **Left Shift** to point and **middle-click** to ping. Hold the **middle mouse button** while pointing to draw. Trails use your cursor color and fade after about three seconds. Release Shift to hide your pointer.
 
 Choose Rainbow under Settings > Cursor Color for a soft five-second color cycle. Pings keep their starting color and drawings leave multicolor trails. Older versions see lavender.
@@ -53,13 +53,12 @@ Hosts can clear incoming pointers and require a separate invite code for permiss
 
 ### Align Pointers
 
-| Share Area | When to use it |
+| You Share | When to use it |
 | --- | --- |
-| Whole Monitor | Sharing an entire display in Discord. |
-| Window | Sharing a specific window. |
-| Custom Region | Sharing a cropped area. Select the exact rectangle being streamed. |
+| A monitor | Sharing an entire display in Discord. |
+| A Window | Sharing a specific window. Choose the same one in LookHere. |
 
-For watching, select the monitor displaying Discord. **Discord Focus** can follow the enlarged video automatically using English Discord accessibility labels. If the layout cannot be detected or pointers are offset, select **Custom Region** around the video itself.
+For watching, there is nothing to set up. LookHere finds the enlarged video on any monitor and follows it when you move Discord. This uses the accessibility labels of Discord in English. Choose a **Monitor** only if LookHere should ignore Discord on the others. If pointers are offset, the streamer should check **You Share**.
 
 ## Privacy and Compatibility
 
@@ -74,7 +73,7 @@ If upgrading from a managed Vencord integration, quit Discord and select **Disco
 Use Windows x64, Git, Node.js 24+, the .NET 10 SDK and Inno Setup 6.
 
 ```powershell
-git clone --branch v0.6.10 https://github.com/tacticoolsteve/LookHere.git
+git clone --branch v0.6.11 https://github.com/tacticoolsteve/LookHere.git
 Set-Location LookHere
 npm ci
 npm --prefix server ci
@@ -88,4 +87,4 @@ Build artifacts and checksums are written to `release/assets`.
 
 The official relay is hosted at [lookhere-relay.onrender.com](https://lookhere-relay.onrender.com/health). To self-host automatic matching, configure `DISCORD_CLIENT_ID` and `DISCORD_BOT_TOKEN` on the relay, register `http://127.0.0.1:47800/callback` as the Discord application redirect URI, and invite the bot to the server with access to its voice channels.
 
-[Changelog](https://github.com/tacticoolsteve/LookHere/blob/v0.6.10/CHANGELOG.md) · [License](LICENSE)
+[Changelog](https://github.com/tacticoolsteve/LookHere/blob/v0.6.11/CHANGELOG.md) · [License](LICENSE)

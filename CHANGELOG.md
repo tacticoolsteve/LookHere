@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.11
+
+- LookHere now finds the monitor that shows Discord by itself, and follows when you move Discord to another one. You no longer have to choose it. Everyone starts with Automatic after the update. You can still limit LookHere to one monitor under Streams.
+- Watch Area is gone, including Discord Focus and Custom Region. Only Monitor is left. Finding the video needs Discord set to English.
+- Share Area is now one list, You Share, with your monitors and A Window. Custom Region is gone there too. If you used it, LookHere now shares the monitor you had chosen, so check the setting once.
+
 ## 0.6.10
 
 - LookHere now watches everyone who streams in your voice channel by itself. You no longer have to open LookHere and click Watch. Enlarge a stream in Discord and point. This works for friends who start streaming later, too.

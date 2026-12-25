@@ -62,7 +62,7 @@ static class Test
         var release = Release.Parse(File.ReadAllBytes("release/assets/manifest.json"));
         var appBytes = File.ReadAllBytes("release/bundle/LookHere.exe");
         Updates.Verify(appBytes, release.Components["launcher"].Sha256);
-        Assert(Updates.Names.Count == 1 && release.Version == "0.6.10"
+        Assert(Updates.Names.Count == 1 && release.Version == "0.6.11"
             && Directory.GetFiles("release/bundle").Length == 1, "one app, no plugin or separate overlay");
         appBytes[0] ^= 1;
         try { Updates.Verify(appBytes, release.Components["launcher"].Sha256); throw new Exception("Bad hash accepted"); }
@@ -224,7 +224,7 @@ static class Test
         var lobbyInfo = RelayApi.ParseLobby(JsonNode.Parse("""{"guildId":"g1","guildName":"Guild","channelId":"c1","channelName":"Voice","members":[{"id":"u1","name":"Ana","streaming":true},{"id":"u2","name":"Ben","streaming":false}],"streams":[{"userId":"u1","name":"Ana"}]}"""));
         Assert(lobbyInfo != null && Standalone.LobbyLabel(lobbyInfo) == "Guild / Voice" && Standalone.IsStreaming(lobbyInfo, "u1") && !Standalone.IsStreaming(lobbyInfo, "u2")
             && Standalone.PickStream(lobbyInfo, "u2", "u1")?.UserId == "u1" && Standalone.PickStream(lobbyInfo, "u1", null) == null
-            && Standalone.NextStream(lobbyInfo, "u2", "u1")?.UserId == "u1" && RelayApi.ParseLobby(JsonNode.Parse("""{"guildId":"g1","channelId":""}""")) == null, "Discord lobby parsing and stream choice");
+            && RelayApi.ParseLobby(JsonNode.Parse("""{"guildId":"g1","channelId":""}""")) == null, "Discord lobby parsing and stream choice");
         Assert(Standalone.PickStream(lobbyInfo!, "u2", null) == null
             && Standalone.PickStream(lobbyInfo!, "u2", "gone") == null, "no automatic fallback to someone else's stream");
         foreach (var video in new[] { new Rectangle(0, 0, 1920, 1080), new Rectangle(3069, 113, 1280, 719) })
@@ -245,6 +245,12 @@ static class Test
         Assert(FocusedTile.Largest([small, big]) == big && FocusedTile.Largest([big, big]) == null
             && FocusedTile.Largest([small]) == null && FocusedTile.Largest([big with { Name = "" }, small]) == null,
             "focus ignores thumbnails, equal grids and cameras");
+        Area[] monitors = [new(0, 0, 2560, 1440), new(2560, 0, 1920, 1080)];
+        var between = big.Bounds with { X = 2000 };
+        Assert(Standalone.OnMonitor(big.Bounds, 0, monitors) && Standalone.OnMonitor(between, 0, monitors)
+            && Standalone.OnMonitor(big.Bounds, 2, monitors) && !Standalone.OnMonitor(big.Bounds, 1, monitors)
+            && !Standalone.OnMonitor(between, 1, monitors) && !Standalone.OnMonitor(between, 2, monitors)
+            && Standalone.OnMonitor(big.Bounds, 3, monitors), "automatic follows Discord on any monitor, a chosen one only there");
         var focusedLobby = lobbyInfo! with { Streams = [new LobbyStream("a", "Member", "friend"), new LobbyStream("b", "Friend", "another")] };
         Assert(big.Match(focusedLobby, "b")?.UserId == "a" && big.Match(focusedLobby, "a") == null
             && small.Match(focusedLobby, "b") == null, "match verified handle, exclude self and unrelated streams");
@@ -299,10 +305,10 @@ static class Test
             && Standalone.InstructionText(null, false) == "Hold Left Shift To Point · Middle Click To Ping", "drawing instruction text reflects the hotkey and setting");
         Assert(UpdateCard.For(false, false, null) == new UpdateCardContent("Check For Updates", null, true, false)
             && UpdateCard.For(true, false, null) == new UpdateCardContent("Checking For Updates...", null, false, false)
-            && UpdateCard.For(true, true, "0.6.10") == new UpdateCardContent("Checking For Updates...", null, false, false)
-            && UpdateCard.For(false, true, "0.6.10") == new UpdateCardContent("Update Now", "v0.6.10", false, true)
+            && UpdateCard.For(true, true, "0.6.11") == new UpdateCardContent("Checking For Updates...", null, false, false)
+            && UpdateCard.For(false, true, "0.6.11") == new UpdateCardContent("Update Now", "v0.6.11", false, true)
             && UpdateCard.For(false, true, null) == new UpdateCardContent("Check For Updates", null, true, false)
-            && UpdateCard.For(false, false, "0.6.10") == new UpdateCardContent("Check For Updates", null, true, false), "update card states");
+            && UpdateCard.For(false, false, "0.6.11") == new UpdateCardContent("Check For Updates", null, true, false), "update card states");
         var trails = new DrawingState();
         var trailColor = Color.FromArgb(0x25, 0xD9, 0xBE);
         trails.Add("a:1", "a", trailColor, 0.25, 0.5, 1000);
