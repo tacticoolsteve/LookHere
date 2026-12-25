@@ -74,7 +74,8 @@ try
                 throw new Exception("Removed streamer still receives focus");
             removed = true;
         }
-        if (s.InLobby) manager.SetFocus(monitor && switched && !removed ? alternate : target);
+        // Watching starts by itself as soon as Discord shows a video, so none is shown before the check above.
+        if (s.InLobby && (!monitor || chosen.Contains(s.HostLobbyName))) manager.SetFocus(monitor && switched && !removed ? alternate : target);
         if (s.HostConnected && s.ViewerStatus == "watching" &&
             (!monitor || (removed && s.WatchingOwnerId == "B" && s.ViewerCount == 2))
             && reported.Add(s.HostLobbyName)) Console.WriteLine(s.HostLobbyName);
