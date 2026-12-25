@@ -55,9 +55,16 @@ sealed class FileBatch : IDisposable
     public void Dispose()
     {
         List<Exception> errors = [];
+        // Windows can hold a program's file for a moment after the program ended.
+        var patience = Stopwatch.StartNew();
         while (undo.TryPop(out var restore))
         {
-            try { restore(); } catch (Exception ex) { errors.Add(ex); }
+            while (true)
+            {
+                try { restore(); break; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && patience.ElapsedMilliseconds < 5000) { Thread.Sleep(100); }
+                catch (Exception ex) { errors.Add(ex); break; }
+            }
         }
         if (errors.Count != 0) throw new AggregateException("Rollback incomplete. Backups retained.", errors);
         foreach (var file in scratch) try { File.Delete(file); } catch (IOException) { }

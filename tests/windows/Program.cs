@@ -84,6 +84,14 @@ static class Test
             try { using var batch = new FileBatch(); batch.Text(Install.Overlay, "new"); batch.Text(Install.Patcher, "next"); throw new Exception("locked write"); }
             catch (IOException) { Assert(File.ReadAllText(Install.Overlay) == "old", "locked file rollback"); }
         }
+        File.WriteAllText(Install.Overlay, "old");
+        var batchWithLock = new FileBatch();
+        batchWithLock.Text(Install.Overlay, "new");
+        var busyFile = File.Open(Install.Overlay, FileMode.Open, FileAccess.Read, FileShare.None);
+        var release1 = Task.Delay(700).ContinueWith(_ => busyFile.Dispose());
+        batchWithLock.Dispose();
+        release1.Wait();
+        Assert(File.ReadAllText(Install.Overlay) == "old", "rollback waits for a file that is still in use");
         Install.StartupKey = @"Software\LookHere-Test-" + Guid.NewGuid().ToString("N");
         try
         {

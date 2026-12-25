@@ -4,9 +4,9 @@
 
 - `npm test`: 47 relay tests pass. The relay itself did not change.
 - `npm run test:standalone`: passes. In all 18 scenarios of `scripts/test-recovery.mjs`, two people point at each other without clicking Watch. Two scenarios are new. A removed friend stays removed through a new stream and a restart until Watch is clicked. Stop Watching holds until Watch Again or another channel.
-- `npm run test:windows`: 117 checks pass. New ones cover the startup entry, also when it is switched off in Windows or its program was moved.
+- `npm run test:windows`: 118 checks pass. New ones cover the startup entry, also when it is switched off in Windows or its program was moved, and a rollback while a file is still in use.
 - An isolated copy, started with `--startup` like Windows does, showed no window for 6 seconds and was at work. Opening LookHere again showed the window. Exiting without ever opening the window ended the program.
-- `scripts/package.ps1 -TestSetup`: passes.
+- `scripts/package.ps1 -TestSetup`: passes. An isolated copy of `scripts/test-updater.ps1` failed in one of four runs, because the previous version could not be restored while Windows still held the failed one. With the fix it passes in 12 of 12 runs.
 - Not verified: a real Windows sign-in, a real Discord call between two PCs, and video detection in a live Discord window.
 
 ## 0.6.9 on Windows x64

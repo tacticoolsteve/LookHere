@@ -6,6 +6,7 @@
 - Remove still takes a friend off, and Stop All takes off everyone. They stay off while you are in that voice channel, also after a restart of LookHere, until you click Watch or Watch Again. LookHere forgets this 30 minutes after you leave the channel, or two minutes with Custom Region.
 - With Custom Region, LookHere watches by itself only while exactly one friend streams, because a fixed region cannot tell whose video it shows.
 - Start LookHere With Windows now shows what Windows will really do. It used to look switched on even if LookHere was switched off in Task Manager or its program had been moved. Turning it on also turns it on in Windows, and LookHere corrects the entry after it was moved.
+- If a new version does not start after an update, LookHere now reliably returns to the previous one. This could fail while Windows still held the new file.
 - When Windows starts LookHere, it goes straight to the system tray. It used to open its window for a moment and waited until that was drawn.
 
 ## 0.6.9
